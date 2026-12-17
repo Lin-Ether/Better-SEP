@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Better SEP
 // @namespace    http://tampermonkey.net/
-// @version      3.2
+// @version      3.3
 // @description  Better UI for Stanford Encyclopedia of Philosophy
 // @author       Ludwig Wittgenstein
 // @match        https://plato.stanford.edu/*
@@ -142,6 +142,7 @@
     const effectiveAlign = () => (!settings.alignChosen && phoneQuery.matches) ? 'left' : settings.align;
     const roomyQuery = mq('(min-width: 1180px)'); // room for a margin-notes column
     const ICONS = {
+        reset: '<svg class="sep-ico" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 2.64-6.36"/><path d="M3 4v5h5"/></svg>',
         menu: '<svg class="sep-ico" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>',
         // Both glyphs are traced outlines at the same height, so their tops and bottoms line up:
         // "Aa" from Inter Medium, the opening quote from Source Serif 4 Semibold (both OFL).
@@ -302,6 +303,23 @@
         updateMenuButtons();
     }
 
+    // Formulas in content the script adds itself (the notes, margin notes, hover cards) are
+    // handed to the page's MathJax, which only typeset what was there when it ran. This runs in
+    // the page's own context, where MathJax lives (an extension's code can't reach it directly).
+    function typesetMath(ids) {
+        const s = document.createElement('script');
+        s.textContent = `(function (ids) {
+            var els = ids.map(function (i) { return document.getElementById(i); }).filter(Boolean);
+            if (!els.length || !window.MathJax) return;
+            try {
+                if (MathJax.typesetPromise) MathJax.typesetPromise(els);
+                else if (MathJax.Hub) els.forEach(function (e) { MathJax.Hub.Queue(['Typeset', MathJax.Hub, e]); });
+            } catch (e) {}
+        })(${JSON.stringify(ids)});`;
+        (document.head || document.documentElement).appendChild(s);
+        s.remove();
+    }
+
     // Running heads and page numbers (CSS page-margin boxes, Chromium 131+).
     let printTitle = '';
     function updatePrintPage() {
@@ -321,6 +339,7 @@
                 @top-right { content: ${cssStr(printTitle)}; ${box} vertical-align: bottom; padding-bottom: 5mm; }
                 @bottom-center { content: counter(page); font-family: ${pf}; font-size: 9pt; color: #222; vertical-align: top; padding-top: 6mm; }
             }
+            /* Page 1 has its own letterhead in the page itself (#sep-print-brand), not running heads. */
             @page :first {
                 @top-left { content: none; }
                 @top-right { content: none; }
@@ -542,6 +561,11 @@
              are added),
            - the rows on What's New, Chronological and Archives (rebuilt from SEP's lists). */
         :root:not(.sep-built) #header > #search { visibility: hidden; }
+        /* Entries appear in one piece: the header tools, contents column, authors and text all
+           together, instead of the text first and the rest a moment later. Moving between
+           entries, the browser keeps showing the previous page meanwhile. Never held back for
+           more than 1.2s, so a slow page still shows its text as it arrives. */
+        :root.sep-entry:not(.sep-built):not(.sep-reveal) body { visibility: hidden; }
         :root.sep-page-archives:not(.sep-built) #content { visibility: hidden; }
         :root.sep-page-list:not(.sep-built) #content > ul > li:not([data-sep-row]) { visibility: hidden; }
         /* Contents page: each letter's list is shown once it has fully arrived and been styled.
@@ -1344,6 +1368,12 @@
         :root.sep-stuck #sep-toc-head .sep-tool { opacity: 0; visibility: hidden; }
         .sep-textbtn { background: none; border: none; padding: 2px 4px; font: inherit; font-size: 12.5px; color: var(--text-muted); cursor: pointer; border-radius: 4px; }
         .sep-textbtn:hover { color: var(--text); }
+        /* Shortcuts sits at the far right, exactly where Back appears in the shortcuts view, so
+           going there and back is one spot; Reset is a small rewind icon beside it, out of that path. */
+        .sep-panel-tools { display: inline-flex; align-items: center; gap: 6px; }
+        .sep-iconbtn { display: inline-flex; align-items: center; justify-content: center; padding: 3px; }
+        .sep-iconbtn .sep-ico { width: 14px; height: 14px; }
+        .sep-iconbtn:hover { background: var(--bg-toc); }
         #sep-toc ul { list-style: none !important; margin: 0 !important; padding: 0 !important; }
         #sep-toc li { margin: 0 !important; }
         /* The guide line sits in the margin, so the entries line up with "Contents". */
@@ -1431,6 +1461,9 @@
         /* Notes with more than one paragraph */
         .sep-note-content p, .sep-mnote-body p, #sep-tip-text p { margin: 0 !important; }
         .sep-note-content p + p, .sep-mnote-body p + p, #sep-tip-text p + p { margin-top: 0.5em !important; }
+        #sep-tip-text strong + p { margin-top: 4px !important; }
+        #sep-tip-text .sep-tip-loading { color: var(--text-muted); }
+        #sep-tip-text > strong { color: var(--text); }
 
         /* ---------- Title block: a journal article opening ---------- */
         #sep-header { margin: 0.6em 0 2.4em; text-align: center; }
@@ -1453,7 +1486,9 @@
         .sep-byline .authors a { color: var(--text) !important; }
         :root.sep-sans .sep-byline .authors { font-variant-caps: normal; letter-spacing: 0; font-size: 1em; font-weight: 500; }
         .sep-byline .authors a:hover { color: var(--link) !important; text-decoration: none !important; }
-        .sep-byline .dates { margin-top: 0.3em; font-size: 0.8em; font-style: italic; color: var(--text-muted); }
+        /* The dates are reference information, not part of the title: small, upright, in the
+           interface type, so they sit quietly under the authors instead of competing with them. */
+        .sep-byline .dates { margin-top: 0.55em; font: 400 12.5px/1.5 var(--ui); letter-spacing: 0.01em; color: var(--text-muted); }
         .sep-rule { width: 3em; height: 1px; margin: 1.7em auto 0; background: var(--border-section); }
         :root.sep-entry #aueditable > h1:first-of-type, :root.sep-entry #pubinfo { display: none !important; }
 
@@ -1481,13 +1516,42 @@
         .sep-cite { color: var(--link) !important; cursor: pointer; text-decoration: underline !important; text-decoration-style: dotted !important; text-decoration-color: color-mix(in srgb, var(--link) 55%, transparent) !important; text-underline-offset: 3px; text-decoration-thickness: 1px; }
         .sep-cite:hover { text-decoration-style: solid !important; text-decoration-color: currentColor !important; }
 
-        #sep-tip { position: absolute; max-width: 480px; padding: 14px 18px; background: var(--bg-tooltip); color: var(--text); border-radius: 12px; font-family: var(--ui); font-size: 14px; line-height: 1.6; z-index: 9400; box-shadow: var(--shadow); border: 1px solid var(--border); opacity: 0; visibility: hidden; pointer-events: none; text-align: left; }
+        #sep-tip { position: absolute; max-width: min(480px, calc(100vw - 24px)); padding: 14px 18px; background: var(--bg-tooltip); color: var(--text); border-radius: 12px; font-family: var(--ui); font-size: 14px; line-height: 1.6; z-index: 9400; box-shadow: var(--shadow); border: 1px solid var(--border); opacity: 0; visibility: hidden; pointer-events: none; text-align: left; }
         #sep-tip.show { opacity: 1; visibility: visible; pointer-events: auto; }
         #sep-tip-label { font-weight: 500; font-size: 12px; color: var(--text-muted); margin-bottom: 5px; }
         #sep-tip-text { color: var(--text-secondary); max-height: 400px; overflow-y: auto; }
         #sep-tip-text em, #sep-tip-text i { font-style: italic !important; }
         #sep-tip-text strong, #sep-tip-text b { font-weight: bold !important; }
         .sep-tip-entry { padding: 10px 0; border-bottom: 1px solid var(--border); }
+        /* Under a reference: where to look it up (link-coloured, like any link), and Copy set
+           apart on the right with its icon, since it does something different. */
+        .sep-ref-actions {
+            display: flex; flex-wrap: wrap; align-items: center; margin-top: 10px;
+            font: 500 12.5px/1.5 var(--ui); color: var(--text-muted);
+        }
+        .sep-ref-actions a, .sep-ref-actions button {
+            color: var(--link) !important; text-decoration: none !important; background: none; border: none; padding: 0;
+            font: inherit; cursor: pointer;
+        }
+        .sep-ref-actions a:hover { text-decoration: underline !important; text-underline-offset: 2px; }
+        .sep-ref-actions .sep-ref-copy { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; color: var(--text-muted) !important; padding: 2px 8px; border-radius: 6px; }
+        .sep-ref-actions .sep-ref-copy:hover { color: var(--text) !important; background: var(--bg-toc); }
+        .sep-ref-actions .sep-ref-copy .sep-ico { width: 13px; height: 13px; }
+        .sep-ref-actions .sep-ref-copy::before { content: none !important; }
+        /* DOIs read like every other link in the list (the URL just above them, say): the
+           reference's own typeface and size in link colour, rather than grey code type. */
+        #bibliography code, #bibliography tt, #bibliography kbd, #bibliography samp,
+        #bibliography a[href*="doi.org"], #bibliography a[href*="doi.org"] * {
+            font-family: inherit !important; font-size: inherit !important; letter-spacing: normal !important;
+            background: none !important; padding: 0 !important; border: none !important;
+        }
+        #bibliography a[href*="doi.org"], #bibliography a[href*="doi.org"] * { color: var(--link) !important; }
+        #bibliography code, #bibliography tt { color: inherit !important; }
+        /* (an inline-block, so a link's hover underline doesn't run under the dot) */
+        .sep-ref-actions > * + *::before { content: '·'; display: inline-block; margin: 0 7px; color: var(--text-muted); text-decoration: none; pointer-events: none; }
+
+        #bibliography li > .sep-ref-actions * { text-indent: 0; }
+        @media print { .sep-ref-actions { display: none !important; } }
         .sep-tip-entry:last-child { border-bottom: none; padding-bottom: 0; }
         .sep-tip-entry:first-child { padding-top: 0; }
 
@@ -1502,7 +1566,6 @@
         #bibliography ul { padding: 0 !important; margin: 0 !important; }
         #bibliography li { padding: 0.4em 0 0.4em 2em !important; margin: 0 !important; font-size: 0.84em !important; line-height: 1.6 !important; list-style: none !important; color: var(--text-secondary) !important; text-indent: -2em; }
         #bibliography li em, #bibliography li i { color: var(--text) !important; font-style: italic !important; }
-        #bibliography a[href*="doi"] { font-family: var(--mono) !important; font-size: 0.78em !important; color: var(--text-muted) !important; }
         #bibliography img { display: none !important; }
         #academic-tools, #other-internet-resources, #related-entries, #acknowledgments { margin-top: 48px; font-size: 0.9em; }
         #academic-tools h2, #other-internet-resources h2, #related-entries h2, #acknowledgments h2 { font-size: 1.25em !important; }
@@ -1515,6 +1578,25 @@
            image, so they get a white card. Small inline images (symbols) are left alone. */
         :root[data-sep-theme="dusk"] #aueditable img.sep-fig, :root[data-sep-theme="dark"] #aueditable img.sep-fig,
         :root[data-sep-theme="black"] #aueditable img.sep-fig { background: #fff; padding: 8px; border-radius: 6px; box-sizing: content-box; }
+        /* Tables, matrices and framed boxes: SEP draws all their rules in black, which vanishes
+           on the dark backgrounds and is heavy on the light ones. They take a theme colour
+           instead, a softened version of the text colour; shaded cells likewise. */
+        :root { --sep-rule: color-mix(in srgb, var(--text) 55%, transparent); }
+        #aueditable table, #aueditable tr, #aueditable th, #aueditable td, #aueditable caption,
+        #aueditable .rule-below, #aueditable .rule-above, #aueditable .ubar, #aueditable span.obar,
+        #aueditable div.frame, #aueditable div.frame-smallpad { border-color: var(--sep-rule) !important; }
+        #aueditable table { color: inherit; }
+        /* Text in table cells is set ragged-right and unhyphenated: justified across a narrow
+           cell it spreads into wide gaps. Cells without SEP padding classes get some breathing
+           room between columns (zero-specificity, so SEP's own cellpad-* classes still win). */
+        #aueditable table { text-align: left; hyphens: manual; -webkit-hyphens: manual; }
+        :where(#aueditable) :where(td, th) { padding: 0.3em 1.1em 0.3em 0; vertical-align: top; }
+        :where(#aueditable) :where(td, th):last-child { padding-right: 0; }
+        #aueditable .bgltgray { background-color: color-mix(in srgb, var(--text) 10%, transparent) !important; }
+        #aueditable .bggray { background-color: color-mix(in srgb, var(--text) 22%, transparent) !important; }
+        #aueditable table.striped tbody tr:nth-child(odd) { background-color: color-mix(in srgb, var(--text) 6%, transparent) !important; }
+        #aueditable span.note { color: var(--text-muted) !important; }
+        @media print { :root { --sep-rule: #222; } }
 
         /* Keyboard shortcuts card (press ?) */
         #sep-keys-backdrop { position: fixed; inset: 0; z-index: 100004; background: rgba(0,0,0,0.25); display: none; }
@@ -1680,6 +1762,10 @@
 
             /* Paragraphs: indents, no gaps */
             #aueditable p { margin: 0 !important; text-indent: 1.25em; orphans: 3; widows: 3; }
+            /* Paragraphs, list items and quotations may run over to the next page (keeping at least
+               two lines on each side). SEP's own print styles keep a paragraph whole, which can
+               leave a third of a page empty before a long one. */
+            #aueditable p, #aueditable li, #aueditable dd, #aueditable blockquote { break-inside: auto !important; page-break-inside: auto !important; }
             #preamble > p:first-of-type, #main-text > p:first-child,
             #aueditable h2 + p, #aueditable h3 + p, #aueditable h4 + p,
             #aueditable blockquote p, #aueditable li p, .sep-note-content p,
@@ -1705,7 +1791,9 @@
             #aueditable h2:not(:has(.sep-hnum)), #aueditable h3:not(:has(.sep-hnum)) { padding-left: 0 !important; text-indent: 0; }
             #aueditable h4 { font-size: 1em !important; font-weight: 400 !important; font-style: italic; letter-spacing: 0 !important; margin: 1em 0 0.3em !important; }
 
-            /* First-page head: masthead, then a centred title block */
+            /* First-page head: a letterhead (the SEP figure, the name in small capitals and the
+               entry's address, over a fine rule), like the first page of a journal article; then
+               a centred title block. */
             #sep-print-brand {
                 display: flex !important; align-items: center; gap: 5pt;
                 padding-bottom: 4pt; margin-bottom: 44pt; border-bottom: 0.3pt solid #666;
@@ -1724,7 +1812,9 @@
             .sep-byline { color: #000; }
             .sep-byline { line-height: 1.35 !important; }
             .sep-byline .authors { font-size: 0.96em !important; font-weight: 400 !important; font-variant-caps: small-caps !important; letter-spacing: 0.05em !important; }
-            .sep-byline .dates { margin-top: 2pt; font-size: 0.76em; font-style: italic; color: #333; }
+            /* Same quiet treatment as on screen (small, upright, grey), but in the page's own
+               EB Garamond: a sans line under a Garamond title would look pasted in. */
+            .sep-byline .dates { margin-top: 3pt; font: 400 0.76em/1.4 var(--print-font) !important; font-style: normal !important; letter-spacing: 0.01em; color: #555; }
 
             /* Inline */
             a, .sep-cite { color: #000 !important; text-decoration: none !important; }
@@ -1807,6 +1897,7 @@
             parent.appendChild(l);
         });
         parent.appendChild(style);
+        if (IS_ENTRY) setTimeout(() => document.documentElement.classList.add('sep-reveal'), 1200);
         applySettings();
     });
 
@@ -2068,6 +2159,7 @@
         const bibEntries = [];
         const bibAuthors = {};
         const yearIndex = {};
+        const primaryByYear = {};   // the entry subject's own works, by year
         const citeData = new WeakMap();
         let entryMode = false;
         let notesPromise = Promise.resolve(false);
@@ -2927,7 +3019,7 @@
             panel.innerHTML = `<div class="sep-panel-main">
                 <div class="sep-panel-head">
                     <strong>Appearance</strong>
-                    <span><button type="button" class="sep-textbtn" id="sep-keys-btn">Shortcuts</button> <button type="button" class="sep-textbtn" id="sep-reset">Reset</button></span>
+                    <span class="sep-panel-tools"><button type="button" class="sep-textbtn sep-iconbtn" id="sep-reset" title="Reset to defaults" aria-label="Reset to defaults">${ICONS.reset}</button><button type="button" class="sep-textbtn" id="sep-keys-btn">Shortcuts</button></span>
                 </div>
                 <div class="sep-panel-cols"><div class="sep-panel-col">
                 <div class="sep-group">
@@ -3155,14 +3247,44 @@
             let currentAuthorFull = '';
             let prevEntryHtml = '';
             const seenEntries = new Set();
+            // Entries on a person list that person's own works first, with no author, just
+            // "1960, Word and Object". Those are filed under the person the entry is about.
+            // DOIs written as plain text ("doi:10.1016/…") become links to the work.
+            const bibEl = document.getElementById('bibliography');
+            if (bibEl) {
+                const w = document.createTreeWalker(bibEl, NodeFilter.SHOW_TEXT, {
+                    acceptNode: n => /10\.\d{4,9}\//.test(n.data) && !n.parentElement.closest('a') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT
+                });
+                const hits = [];
+                while (w.nextNode()) hits.push(w.currentNode);
+                hits.forEach(n => {
+                    const re = /10\.\d{4,9}\/[^\s"<>]+/g;
+                    const frag = document.createDocumentFragment();
+                    let pos = 0, m;
+                    while ((m = re.exec(n.data))) {
+                        const doi = m[0].replace(/[.,;)\]]+$/, '');
+                        frag.append(n.data.slice(pos, m.index));
+                        frag.append(Object.assign(document.createElement('a'), { href: 'https://doi.org/' + doi, target: '_blank', rel: 'noopener', textContent: doi }));
+                        pos = m.index + doi.length;
+                    }
+                    frag.append(n.data.slice(pos));
+                    n.replaceWith(frag);
+                });
+            }
+            const h1 = document.querySelector('#aueditable > h1, #aueditable h1');
+            const subjectWords = h1 ? (h1.textContent.match(/[A-ZÀ-ÖØ-Þ][\wÀ-ÖØ-öø-ÿ'’-]+/g) || []) : [];
+            const subject = subjectWords.length ? subjectWords[subjectWords.length - 1] : '';
 
             document.querySelectorAll('#bibliography li').forEach((li, i) => {
                 li.id = li.id || 'bib-' + i;
-                const text = li.textContent.trim();
+                // Line breaks in SEP's source are collapsed first: the author pattern can't cross
+                // a newline, so any entry whose year began a new source line used to be skipped.
+                const text = li.textContent.replace(/\s+/g, ' ').trim();
                 const htmlContent = li.innerHTML;
                 const isContinuation = /^[–—-]{2,}/.test(text);
 
                 let authorFull;
+                let primary = false;
                 let displayHtml = htmlContent;
 
                 if (isContinuation) {
@@ -3171,8 +3293,16 @@
                     if (prevAuthorMatch) {
                         displayHtml = htmlContent.replace(/^[–—-]{2,}[,.]?\s*/, prevAuthorMatch[1] + ', ');
                     }
+                } else if (/^\(?\d{4}/.test(text)) {
+                    // A primary work of the entry's subject ("1960, Word and Object"). The card
+                    // names the author, since out of the list it would otherwise start with a year.
+                    authorFull = subject;
+                    primary = true;
+                    if (h1) displayHtml = escapeHtml(h1.textContent.replace(/\s+/g, ' ').trim()) + ', ' + htmlContent;
                 } else {
-                    const authorMatch = text.match(/^(.+?)\s*[,.]?\s*(?:\d{4}|\(?\s*(?:eds?\.?|forthcoming|manuscript|unpublished|in press))/i);
+                    // The author part ends at the year, "(ed.)/(eds.)" or "forthcoming" etc. as whole
+                    // words: matching "ed" inside a name ("Wedgwood", "Bedau") used to cut it short.
+                    const authorMatch = text.match(/^(.+?)\s*[,.]?\s*(?:\b\d{4}[a-z]?\b|\(\s*eds?\.?\s*\)|\b(?:eds?\.|forthcoming|manuscript|unpublished|in press)(?![\w]))/i);
                     if (authorMatch) {
                         authorFull = authorMatch[1].trim();
                         currentAuthorFull = authorFull;
@@ -3205,8 +3335,10 @@
                     }
                 });
 
-                const entry = { el: li, authorFull, year, yearClean, text: displayHtml, surnames };
+                const entry = { el: li, authorFull, year, yearClean, text: displayHtml, surnames, primary };
                 bibEntries.push(entry);
+                if (primary) (primaryByYear[year] = primaryByYear[year] || []).push(entry);
+                if (primary && year !== yearClean) (primaryByYear[yearClean] = primaryByYear[yearClean] || []).push(entry);
 
                 (yearIndex[year] = yearIndex[year] || []).push(entry);
                 if (year !== yearClean) (yearIndex[yearClean] = yearIndex[yearClean] || []).push(entry);
@@ -3242,6 +3374,7 @@
         }
 
         function findEntry(authorText, year) {
+            if (authorText) authorText = authorText.replace(/['’]s?$/, '');   // "Quine’s" → "Quine", "Parsons’" → "Parsons"
             if (!authorText || !year || isExcludedWord(authorText)) return null;
             const memoKey = authorText + '|' + year;
             if (findMemo.has(memoKey)) return findMemo.get(memoKey);
@@ -3261,7 +3394,7 @@
             if (!bibByYear) yearBuckets();
             for (const [sn, y, k] of bibByYear.get(yearClean) || []) {
                 if (y !== year && y !== yearClean) continue;
-                if (sn === authNorm || sn.endsWith(' ' + authNorm) || authNorm.endsWith(' ' + sn)) return bibAuthors[k][0];
+                if (sn === authNorm || sn.endsWith(' ' + authNorm) || authNorm.endsWith(' ' + sn) || sn.startsWith(authNorm + ' ')) return bibAuthors[k][0];
             }
             return null;
         }
@@ -3282,19 +3415,29 @@
             return link;
         }
 
-        const NAME = "[A-ZÀ-ÖØ-Þ][a-zA-ZÀ-ÖØ-öø-ÿ'’-]+";
+        const NAME = "[A-ZÀ-ÖØ-Þ\u0100-\u017F][a-zA-ZÀ-ÖØ-öø-ÿ\u0100-\u024F'’-]+";
         const YEAR = '(?:1[5-9]\\d{2}|20\\d{2})';
 
         // Compiled once, not once per year found in the text.
         const RE = {
             multiYear: new RegExp(`(${NAME})\\s*\\(\\s*(${YEAR}[a-z]?(?:\\s*(?:[,;]|and)\\s*${YEAR}[a-z]?)+)\\s*\\)`, 'g'),
+            names: new RegExp(`(?:\\b(?:van|von|de|du|la|le|der|den|di)\\s+)?${NAME}`, 'g'),
             yearIn: new RegExp(`${YEAR}[a-z]?`, 'g'),
             year: new RegExp(`\\b(${YEAR})([a-z])?\\b`, 'g'),
-            etAl: new RegExp(`(${NAME})\\s+et\\s+al\\.?\\s*\\(?\\s*$`, 'i'),
-            three: new RegExp(`(${NAME}),\\s+(${NAME}),?\\s+(?:&|and)\\s+(${NAME})\\s*\\(?\\s*$`, 'i'),
-            two: new RegExp(`(${NAME})\\s+(?:&|and)\\s+(${NAME})\\s*\\(?\\s*$`, 'i'),
-            prefix: new RegExp(`((?:van|von|de|du|la|le|der|den|di)\\s+${NAME})\\s*\\(?\\s*$`, 'i'),
-            single: new RegExp(`(${NAME})['’]?s?\\s*\\(?\\s*$`)
+            etAl: new RegExp(`(${NAME})\\s+et\\s+al\\.?,?\\s*\\(?\\s*$`, 'i'),
+            three: new RegExp(`(${NAME}),\\s+(${NAME}),?\\s+(?:&|and)\\s+(${NAME}),?\\s*\\(?\\s*$`, 'i'),
+            two: new RegExp(`(${NAME})\\s+(?:&|and)\\s+(${NAME}),?\\s*\\(?\\s*$`, 'i'),
+            prefix: new RegExp(`(\\b(?:van|von|de|du|la|le|der|den|di)\\s+${NAME}),?\\s*\\(?\\s*$`, 'i'),
+            single: new RegExp(`(${NAME})['’]?s?,?\\s*\\(?\\s*$`),
+            // What may sit between one citation and a further year by the same author:
+            // "Dennett 1991, 1992", "Harding 1986, 1991 and 1993", "Kim 1998, p. 40; 1999".
+            gap: /^(?:[\s,;:()\[\]\d.–—-]|pp?\.|ff\.?|and\b|ch\.|chap\.|sect?\.|§|n\.|nn\.|vol\.|[a-z](?=[,;\s)]))*$/i,
+            // A year that names a time, not a work: "in 1930", "from 1930–1935".
+            temporal: /\b(?:in|from|since|until|till|by|after|before|around|circa|c\.|between|during|of|to)\s*$/i,
+            bracketFirst: new RegExp(`(${NAME})['’]?s?\\s*\\(?\\s*\\[(${YEAR})[a-z]?\\]\\s*$`),
+            nameParen: new RegExp(`(${NAME})['’]?s?,?\\s*\\(\\s*$`),
+            bareOpen: /\(\s*(?:(?:see|cf\.?|compare|e\.\s?g\.|i\.\s?e\.|esp\.|especially|also|see also|see esp\.)\s*,?\s*)?$/i,
+            sentence: /[.!?]["”’)]?\s+(?=[A-Z“"‘(])/g
         };
         // How far back from a year to look for author names (three names and "and" fit easily).
         const LOOKBACK = 200;
@@ -3304,6 +3447,7 @@
         function linkCitations(selectors = ['#main-text', '#preamble', '#sep-notes-list', '#sep-margin']) {
             if (bibEntries.length === 0) return Promise.resolve();
             const nodes = [];
+            let texSkipped = 0;
             selectors.forEach(sel => {
                 const container = document.querySelector(sel);
                 if (!container) return;
@@ -3312,9 +3456,11 @@
                     // Text that still holds LaTeX source (\( … \), \[ … \], $$ … $$) is left alone:
                     // the page's math renderer works on those same pieces of text, and splitting
                     // them while it runs can leave formulas unrendered.
-                    acceptNode: n => !/\d{4}/.test(n.data) || /\\[([]|\$\$/.test(n.data) ||
-                        n.parentElement.closest('a, script, style, h1, h2, h3, h4, sup, .sep-cite, .MathJax, .MathJax_Display, mjx-container, .MathJax_Preview')
-                        ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
+                    acceptNode: n => {
+                        if (!/\d{4}|\bibid\b|§|\bsect(?:ion|\.)|\bsec\.|\d+\.\d+,?\s+(?:above|below)/i.test(n.data) || n.parentElement.closest('a, script, style, h1, h2, h3, h4, sup, .sep-cite, .MathJax, .MathJax_Display, mjx-container, .MathJax_Preview')) return NodeFilter.FILTER_REJECT;
+                        if (/\\[([]|\$\$/.test(n.data)) { texSkipped++; return NodeFilter.FILTER_REJECT; }
+                        return NodeFilter.FILTER_ACCEPT;
+                    }
                 });
                 while (walker.nextNode()) nodes.push(walker.currentNode);
             });
@@ -3328,11 +3474,60 @@
                         i++;
                     }
                     if (i < nodes.length) (window.requestIdleCallback ? requestIdleCallback(slice, { timeout: 200 }) : setTimeout(slice, 0));
-                    else resolve();
+                    else {
+                        // Text still waiting for the page's maths renderer was skipped. Once the
+                        // formulas have been typeset, the citations around them are plain text
+                        // again: look once more a little later (and again, for very long pages).
+                        if (texSkipped && (linkCitations.retries = (linkCitations.retries || 0) + 1) <= 3) {
+                            setTimeout(() => linkCitations(selectors), [4000, 9000, 18000][linkCitations.retries - 1]);
+                        }
+                        resolve();
+                    }
                 };
                 slice();
             });
         }
+
+        // The text just before a text node within its paragraph: a title in italics, or a name
+        // in a link, sits in its own element, separate from the "(1781)" that follows it.
+        function textBeforeNode(node, max = 160) {
+            let out = '', n = node;
+            while (out.length < max) {
+                while (n && !n.previousSibling) {
+                    n = n.parentNode;
+                    if (!n || /^(P|LI|DD|DT|BLOCKQUOTE|DIV|TD|TH|BODY)$/.test(n.nodeName)) return out.slice(-max);
+                }
+                if (!n) break;
+                n = n.previousSibling;
+                out = (n.textContent || '') + out;
+            }
+            return out.slice(-max);
+        }
+
+        // This entry's numbered sections, "2.4" → the heading's anchor, for references in the
+        // text like "see Section 3" or "(see 2.4, above)" that SEP doesn't link.
+        let sectionIds = null;
+        function sectionId(num) {
+            if (!sectionIds) {
+                sectionIds = new Map();
+                document.querySelectorAll('#main-text h2, #main-text h3, #main-text h4').forEach((h, i) => {
+                    // (the number may sit in its own span with no space after it)
+                    const m = h.textContent.trim().match(/^(\d+(?:\.\d+)*)\.?(?=\s|[^\d.\s])/);
+                    if (!m || sectionIds.has(m[1])) return;
+                    const named = h.querySelector('a[name], a[id]');
+                    let id = h.id || (named && (named.id || named.getAttribute('name')));
+                    if (!id) { id = 'sep-sec-' + i; h.id = id; }
+                    sectionIds.set(m[1], id);
+                });
+            }
+            return sectionIds.get(num.replace(/\.$/, ''));
+        }
+        const SECTION_REF = /\b(?:[Ss]ections?|[Ss]ect\.|[Ss]ec\.)\s*(\d+(?:\.\d+)*)|§§?\s*(\d+(?:\.\d+)*)|\b(\d+(?:\.\d+)+)(?=,?\s+(?:above|below)\b)/g;
+
+        // The author most recently cited in each paragraph, so that a later "(2018, 192–195)" in
+        // the same paragraph, with no name of its own, goes to that author's 2018 work.
+        const paraAuthor = new WeakMap();
+        const blockOf = n => n.parentElement && n.parentElement.closest('p, li, blockquote, dd, td');
 
         function linkNode(node) {
                 {
@@ -3349,15 +3544,20 @@
                         const years = match[2].match(RE.yearIn) || [];
                         const entries = findEntriesByAuthorYears(author, years);
                         if (entries.length) {
-                            replacements.push({ start: match.index, end: match.index + match[0].length, el: makeCiteLink(entries, match[0]) });
+                            replacements.push({ start: match.index, end: match.index + match[0].length, entries, el: makeCiteLink(entries, match[0]) });
                         }
                     }
 
+                    // The author of the last citation in this text, and where it ended, so that
+                    // a following bare year ("Dennett 1991, 1992") goes to the same author.
+                    let lastAuthor = null, lastEnd = -1;
+                    let prevText = null;   // text before this node, fetched only if needed
                     const yearRegex = RE.year;
                     yearRegex.lastIndex = 0;
                     while ((match = yearRegex.exec(text)) !== null) {
                         if (replacements.some(r => match.index >= r.start && match.index < r.end)) continue;
 
+                        if (match[2] === 's') continue;   // "the 1990s": a decade, not a work
                         const year = match[1] + (match[2] || '');
                         const yearStart = match.index;
                         const yearEnd = yearStart + match[0].length;
@@ -3371,20 +3571,21 @@
                         let linkStart = yearStart;
                         let linkEnd = yearEnd;
                         let entries = [];
+                        let usedAuthor = null;
                         let m;
 
                         // Author et al. (year)
                         m = before.match(RE.etAl);
                         if (m && !isExcludedWord(m[1])) {
                             const e = findEntry(m[1], year);
-                            if (e) { entries = [e]; linkStart = bStart + before.lastIndexOf(m[1]); }
+                            if (e) { entries = [e]; usedAuthor = m[1]; linkStart = bStart + before.lastIndexOf(m[1]); }
                         }
                         // Author, Author, & Author (year)
                         if (!entries.length) {
                             m = before.match(RE.three);
                             if (m && ![m[1], m[2], m[3]].some(isExcludedWord)) {
                                 const e = findEntry(m[1], year) || findEntry(m[2], year) || findEntry(m[3], year);
-                                if (e) { entries = [e]; linkStart = bStart + before.lastIndexOf(m[1]); }
+                                if (e) { entries = [e]; usedAuthor = m[1]; linkStart = bStart + before.lastIndexOf(m[1]); }
                             }
                         }
                         // Author & Author (year)
@@ -3392,7 +3593,15 @@
                             m = before.match(RE.two);
                             if (m && !isExcludedWord(m[1]) && !isExcludedWord(m[2])) {
                                 const e = findEntry(m[1], year) || findEntry(m[2], year);
-                                if (e) { entries = [e]; linkStart = bStart + before.lastIndexOf(m[1]); }
+                                if (e) { entries = [e]; usedAuthor = m[1]; linkStart = bStart + before.lastIndexOf(m[1]); }
+                            }
+                        }
+                        // Original date in brackets first: "Duhem [1906] 1991", "Hume [1739] 1978"
+                        if (!entries.length) {
+                            m = before.match(RE.bracketFirst);
+                            if (m && !isExcludedWord(m[1])) {
+                                const e = findEntry(m[1], year) || findEntry(m[1], m[2]);
+                                if (e) { entries = [e]; usedAuthor = m[1]; linkStart = bStart + before.length - m[0].length; }
                             }
                         }
                         // van Fraassen, de Finetti, ...
@@ -3400,29 +3609,140 @@
                             m = before.match(RE.prefix);
                             if (m) {
                                 const e = findEntry(m[1], year);
-                                if (e) { entries = [e]; linkStart = bStart + before.length - m[0].length; }
+                                if (e) { entries = [e]; usedAuthor = m[1]; linkStart = bStart + before.length - m[0].length; }
                             }
                         }
                         // Single author (incl. possessive)
+                        let adjacentName = false;   // a name right before the year that isn't in the bibliography
                         if (!entries.length) {
                             m = before.match(RE.single);
+                            if (m && !isExcludedWord(m[1].replace(/['’]s$/, '')) && m[1].length >= 3) adjacentName = true;
+                            if (!m && RE.etAl.test(before)) adjacentName = true;
                             if (m && !isExcludedWord(m[1]) && m[1].length >= 3) {
                                 const e = findEntry(m[1], year);
-                                if (e) { entries = [e]; linkStart = bStart + before.lastIndexOf(m[1]); }
+                                if (e) { entries = [e]; usedAuthor = m[1]; linkStart = bStart + before.lastIndexOf(m[1]); }
                             }
                         }
-                        // Bare (year): offer every entry from that year
-                        if (!entries.length && /\(\s*$/.test(before) && /^[a-z]?\s*\)/.test(after) && yearIndex[year]) {
-                            entries = yearIndex[year];
+                        // A further year by the author just cited: "Dennett 1991, 1992", "(Lewis 1986, 1994)".
+                        if (!entries.length && lastAuthor && lastEnd <= yearStart && RE.gap.test(text.slice(lastEnd, yearStart))) {
+                            const e = findEntry(lastAuthor, year);
+                            if (e) { entries = [e]; usedAuthor = lastAuthor; }
+                        }
+                        // The nearest name earlier in the same sentence that has a work from this year:
+                        // "Kripke’s metaphor (1972, 153)", "Weierstrass’s 1872 paper", "Henkin (1950)".
+                        // Not for years that read as dates ("in 1930", "from 1930–1935").
+                        const wide = () => {
+                            if (bStart > 0 || before.length >= 120) return before;
+                            if (prevText === null) prevText = textBeforeNode(node);
+                            return prevText + before;
+                        };
+                        if (!entries.length && !adjacentName && !RE.temporal.test(before) && !/^\s*[–—-]\s*\d/.test(after)) {
+                            const ctx = wide();
+                            let sStart = 0, sm;
+                            RE.sentence.lastIndex = 0;
+                            while ((sm = RE.sentence.exec(ctx))) sStart = sm.index + sm[0].length;
+                            const sentence = ctx.slice(sStart);
+                            const names = sentence.match(RE.names) || [];
+                            for (let k = names.length - 1; k >= 0; k--) {
+                                const nm = names[k];
+                                if (nm.length < 3 || isExcludedWord(nm.replace(/['’]s$/, ''))) continue;
+                                const e = findEntry(nm, year);
+                                if (e) { entries = [e]; usedAuthor = nm; break; }
+                            }
+                        }
+                        // The author named just after the year, in the same sentence:
+                        // "In his 1989 paper, Harnad writes", "a 2002 second look, Searle…".
+                        if (!entries.length && !adjacentName && !RE.temporal.test(before) && !/^\s*[–—-]\s*\d/.test(after)) {
+                            const ahead = after.slice(0, 70).split(/[.!?;]\s/)[0];
+                            const names = ahead.match(RE.names) || [];
+                            for (const nm of names) {
+                                if (nm.length < 3 || isExcludedWord(nm.replace(/['’]s$/, ''))) continue;
+                                const e = findEntry(nm, year);
+                                if (e) { entries = [e]; usedAuthor = nm; break; }
+                            }
+                        }
+                        // Bare "(year)" with no author given. When a name stands right before it
+                        // ("Block (1980)") the work simply isn't in the bibliography, so leave it.
+                        // Otherwise it usually means a work by the entry's subject ("In (1974) he
+                        // writes"); if there's no such work, it's left unlinked rather than guessed.
+                        // (A lead-in like "see", "cf.", "e.g." inside the bracket is allowed: "(see 1995, 49)".)
+                        // (Page parts like "34f.", "pp. 3–5" may follow; a capitalised short word such as
+                        // "In (1974)" is not a name.)
+                        const nameBefore = before.match(RE.nameParen);
+                        const realName = nameBefore && nameBefore[1].length >= 3 && !isExcludedWord(nameBefore[1]);
+                        if (!entries.length && RE.bareOpen.test(before) && /^[a-z]?(?:[\s:,\d–-]|ff?\.?|pp?\.|nn?\.|ch\.|§)*[);]/.test(after) && !realName) {
+                            if (primaryByYear[year]) entries = primaryByYear[year].slice(0, 1);
+                        }
+                        // A bracketed year with no name, where this paragraph has already cited an
+                        // author with a work from that year: "Linnebo … (2012, 147) … “…” (2018, 192)".
+                        if (!entries.length && !realName && (RE.bareOpen.test(before) || /\b(?:his|her|their)\s+$/i.test(before))) {
+                            const blk = blockOf(node);
+                            const pa = blk && paraAuthor.get(blk);
+                            if (pa) { const e = findEntry(pa, year); if (e) { entries = [e]; usedAuthor = pa; } }
+                            // …or the nearest name earlier in the paragraph with a work from that year
+                            // ("This view, as Linnebo himself admits, … (2018, 197)").
+                            if (!entries.length) {
+                                const ctx = textBeforeNode(node, 900) + before;
+                                const names = ctx.match(RE.names) || [];
+                                for (let k = names.length - 1; k >= 0; k--) {
+                                    const nm = names[k];
+                                    if (nm.length < 3 || isExcludedWord(nm.replace(/['’]s?$/, ''))) continue;
+                                    const e = findEntry(nm, year);
+                                    if (e) { entries = [e]; usedAuthor = nm; break; }
+                                }
+                            }
+                        }
+                        // A work named by its title: "the Critique of Pure Reason (1781)". The last few
+                        // words before the bracket must appear in exactly one listed work of that year.
+                        if (!entries.length && /\(\s*$/.test(before) && yearIndex[year]) {
+                            const tail = wide().replace(/\(\s*$/, '').split(/[,;:.!?]\s/).pop();
+                            const words = normalize(tail).replace(/[^\p{L}\p{N}\s'-]/gu, ' ').split(/\s+/).filter(Boolean).slice(-4);
+                            const phrase = words.join(' ');
+                            if (words.length >= 2 && phrase.length >= 10) {
+                                // (each reference's flattened text is worked out once and kept)
+                                const flat = e => e.flat || (e.flat = normalize(e.el.textContent).replace(/[^\p{L}\p{N}\s'-]/gu, ' ').replace(/\s+/g, ' '));
+                                const hits = yearIndex[year].filter(e => flat(e).includes(phrase));
+                                if (hits.length === 1) entries = hits;
+                            }
                         }
 
                         if (entries.length) {
                             // Year suffix, [orig. year], page ("1966: 12", "1966, 226", "1966, pp. 3–15"), chapter, ff.
-                            const extraMatch = after.match(/^([a-z])?(\s*\[\d{4}\])?((?::\s*[\w\d]+|,\s*(?:pp?\.\s*)?\d{1,3}(?!\d))(?:[-–]\d{1,4})?)?(\s*(?:ch\.?|chapter|sect?\.?|§)\s*[\d.]+)?(ff\.?)?/i);
+                            const extraMatch = after.match(/^([a-z])?(\/\d{2,4}[a-z]?)?(\s*\[(?:\d{4}[a-z]?(?:\s*[:,]\s*(?:(?:pp?|chs?|sects?|vols?)\.\s*|§§?\s*)?[\dixvlc]+(?:n\d*)?(?:\s*[-–]\s*[\dixvlc]+(?:n\d*)?)?)?|(?:pp?\.\s*)?[\dixvlc]{1,4}(?:n\d*)?(?:\s*[-–]\s*[\dixvlc]+)?)\])?((?::\s*(?:(?:chs?|chap|chapters?|pp?|sects?|vols?|nn?)\.?\s*|§§?\s*)?[\dixvlc]+(?![a-mo-z])(?:\.\d+)*(?:n\d*)?|,\s*(?:pp?\.\s*)?\d{1,3}(?!\d)(?:n\d*)?|,\s*(?:[Pp]art|[Bb]ook|[Ll]ecture|[Ee]ssay|[Aa]ppendix|[Vv]ol\.|[Cc]hapter)\s+[A-Za-z0-9]+)(?:[-–]\d{1,4}(?:n\d*)?)?(?:,\s*(?:pp?\.\s*)?\d{1,3}(?!\d)(?:n\d*)?(?:[-–]\d{1,4})?)*)?(\s*(?:ch\.?|chapter|sect?\.?|§)\s*[\d.]+)?(ff?\.?)?/i);
                             if (extraMatch && extraMatch[0]) linkEnd = yearEnd + extraMatch[0].length;
                             if (text.slice(linkStart, linkEnd).includes('(') && text[linkEnd] === ')') linkEnd++;
-                            replacements.push({ start: linkStart, end: linkEnd, el: makeCiteLink(entries, text.slice(linkStart, linkEnd)) });
+                            replacements.push({ start: linkStart, end: linkEnd, entries, el: makeCiteLink(entries, text.slice(linkStart, linkEnd)) });
+                            if (usedAuthor) {
+                                lastAuthor = usedAuthor; lastEnd = linkEnd;
+                                const blk = blockOf(node);
+                                if (blk) paraAuthor.set(blk, usedAuthor);
+                            }
                         }
+                    }
+
+                    // Section references → links to that section (which then get a section preview).
+                    SECTION_REF.lastIndex = 0;
+                    while ((match = SECTION_REF.exec(text)) !== null) {
+                        const num = match[1] || match[2] || match[3];
+                        const id = num && sectionId(num);
+                        if (!id || replacements.some(r => match.index < r.end && match.index + match[0].length > r.start)) continue;
+                        // "Bennett 2017, sect. 3.2", "Kim 1998: §4" point into the cited work, not this entry.
+                        if (/(?:1[5-9]|20)\d{2}[a-z]?\)?\s*[,:;]?\s*(?:(?:pp?\.|ch\.)\s*[\d–-]+\s*,?\s*)?$/.test(text.slice(Math.max(0, match.index - 40), match.index))) continue;
+                        const el = Object.assign(document.createElement('a'), { href: '#' + id, textContent: match[0], className: 'sep-secref' });
+                        replacements.push({ start: match.index, end: match.index + match[0].length, el });
+                    }
+
+                    // "ibid." / "Ibid., 23" refers to the work cited just before, but SEP often uses it
+                    // after a primary-text reference ("T 1.3.2") that isn't a citation we link. So it
+                    // is linked only when the previous reference is one of ours, in the same piece of
+                    // text, with no other bracketed reference in between.
+                    const ibidRe = /\b[Ii]bid\.?(?:,?\s*(?:pp?\.\s*)?\d+(?:\s*[–-]\s*\d+)?)?/g;
+                    while ((match = ibidRe.exec(text)) !== null) {
+                        const prior = replacements.filter(r => r.entries && r.end <= match.index).sort((x, y) => y.end - x.end)[0];
+                        if (!prior) continue;
+                        const between = text.slice(prior.end, match.index);
+                        if ((between.match(/\(/g) || []).length > 1 || /\)[^(]*\(/.test(between.replace(/\($/, ''))) continue;
+                        replacements.push({ start: match.index, end: match.index + match[0].length, entries: prior.entries, el: makeCiteLink(prior.entries, match[0]) });
                     }
 
                     if (!replacements.length) return;
@@ -3449,6 +3769,132 @@
                 }
         }
 
+        /* ---------- Link previews: other entries and sections ---------- */
+
+        // Which links get a preview card: links in the text (and notes) that go to another SEP
+        // entry, optionally to a section of it, or to a section of this entry. Notes and
+        // citations have their own cards; everything else (the sidebar, the header) has none.
+        const ENTRY_PATH = /\/entries\/[^/#?]+\/?(?:index\.html)?$/i;
+        function previewKind(a) {
+            if (!a.closest('#preamble, #main-text, #sep-notes, #related-entries, .sep-mnote')) return null;
+            const raw = a.getAttribute('href');
+            if (!raw || /^(javascript|mailto):/i.test(raw)) return null;
+            let u;
+            try { u = new URL(raw, location.href); } catch (e) { return null; }
+            if (u.origin !== location.origin) return null;
+            const norm = path => path.replace(/index\.html$/i, '').replace(/\/?$/, '/');
+            const hash = u.hash ? decodeURIComponent(u.hash.slice(1)) : '';
+            if (norm(u.pathname) === norm(location.pathname)) {
+                if (!hash || /^note/i.test(hash)) return null;
+                return { type: 'section', hash };
+            }
+            if (ENTRY_PATH.test(u.pathname)) return { type: 'entry', url: u.origin + norm(u.pathname), hash };
+            return null;
+        }
+
+        // A short passage for the card: the heading and opening of the section the link points
+        // to, or, for a whole entry, its opening paragraph. Cut at a sentence end near 500 chars.
+        function previewExcerpt(doc, hash) {
+            const clean = t => (t || '').replace(/\s+/g, ' ').trim();
+            const cut = t => {
+                t = clean(t);
+                if (t.length <= 520) return t;
+                const i = t.lastIndexOf('. ', 520);
+                return (i > 260 ? t.slice(0, i + 1) : t.slice(0, 520)) + ' …';
+            };
+            const isHead = el => el && /^H[1-4]$/.test(el.tagName);
+            const firstPara = start => {
+                for (let n = start; n; n = n.nextElementSibling) {
+                    if (isHead(n)) return null;
+                    if (n.tagName === 'P' && clean(n.textContent).length > 30) return n;
+                    const inner = n.querySelector && n.querySelector('p');
+                    if (inner && clean(inner.textContent).length > 30) return inner;
+                }
+                return null;
+            };
+            if (hash) {
+                const target = doc.getElementById(hash) || doc.querySelector(`a[name="${CSS.escape(hash)}"]`);
+                if (target) {
+                    let head = isHead(target) ? target : target.closest('h1, h2, h3, h4');
+                    if (!head && isHead(target.nextElementSibling)) head = target.nextElementSibling;
+                    if (head) {
+                        const para = firstPara(head.nextElementSibling);
+                        // (the heading number sits in its own span here, so restore the space after it)
+                        const heading = clean(head.textContent).replace(/^(\d+(?:\.\d+)*\.?)(?=[^\s.\d])/, '$1 ');
+                        return { heading, text: para ? cut(para.textContent) : '' };
+                    }
+                    const block = target.closest('p, li, blockquote, dd') || target.parentElement;
+                    return { heading: '', text: block ? cut(block.textContent) : '' };
+                }
+            }
+            const p = [...doc.querySelectorAll('#preamble p, #main-text p')].find(x => clean(x.textContent).length > 40);
+            return { heading: '', text: p ? cut(p.textContent) : '' };
+        }
+
+        // Other entries are fetched once and kept for the visit (the last dozen).
+        const previewDocs = new Map();
+        function loadEntryDoc(url) {
+            if (previewDocs.has(url)) return previewDocs.get(url);
+            const pr = fetch(url).then(r => r.ok ? r.text() : Promise.reject())
+                .then(html => new DOMParser().parseFromString(html, 'text/html'));
+            pr.catch(() => previewDocs.delete(url));
+            previewDocs.set(url, pr);
+            if (previewDocs.size > 12) previewDocs.delete(previewDocs.keys().next().value);
+            return pr;
+        }
+
+        // A preview's content ({ title, ex }) for a link to another entry. Kept for the visit and
+        // in the tab's session storage, so a link hovered before is instant even on other pages.
+        // For an entry's opening only the start of the page is downloaded (the opening paragraph
+        // sits near the top), which is several times quicker than fetching the whole entry.
+        const previewData = new Map();
+        function entryPreview(k) {
+            const key = k.url + '#' + (k.hash || '');
+            if (previewData.has(key)) return previewData.get(key);
+            try {
+                const stored = JSON.parse(sessionStorage.getItem('sep-prev:' + key) || 'null');
+                if (stored) { const p = Promise.resolve(stored); previewData.set(key, p); return p; }
+            } catch (e) {}
+            const extract = doc => {
+                const h1 = doc.querySelector('#aueditable h1, h1');
+                return { title: h1 ? h1.textContent.replace(/\s+/g, ' ').trim() : '', ex: previewExcerpt(doc, k.hash) };
+            };
+            const full = () => loadEntryDoc(k.url).then(extract);
+            const pr = (k.hash ? full()
+                : fetch(k.url, { headers: { Range: 'bytes=0-65535' } })
+                    .then(r => (r.ok || r.status === 206) ? r.text() : Promise.reject())
+                    .then(html => { const d = extract(new DOMParser().parseFromString(html, 'text/html')); return d.ex.text && d.title ? d : full(); })
+                    .catch(full))
+                .then(d => { try { sessionStorage.setItem('sep-prev:' + key, JSON.stringify(d)); } catch (e) {} return d; });
+            pr.catch(() => previewData.delete(key));
+            previewData.set(key, pr);
+            return pr;
+        }
+
+        // Actions under a reference: look it up on PhilPapers or Google Scholar (a search for the
+        // author's surname and the title, which puts the right item first without guessing at a
+        // record), open its DOI when the reference gives one, or copy it as plain text.
+        function refActions(e, withCopy = true) {
+            const box = document.createElement('div');
+            box.innerHTML = e.text;
+            const plain = box.textContent.replace(/\s+/g, ' ').trim();
+            // An article's title is in quotes (an apostrophe inside, as in “Quine’s Two Dogmas”,
+            // mustn't end it); a book's is in italics. Prefer the quoted one when both appear,
+            // since the italics are then the journal or collection.
+            const quoted = plain.match(/“([^”]{6,})”/) || plain.match(/"([^"]{6,})"/) || plain.match(/‘(.{6,}?)’(?=[\s,.;:)]|$)/);
+            const ital = box.querySelector('em, i, cite');
+            const title = (quoted ? quoted[1] : ital ? ital.textContent : '').replace(/[.,;:]+$/, '').trim();
+            const surname = (e.author || '').split(/[,&]|\band\b/)[0].trim().split(/\s+/).pop() || '';
+            const query = (surname + ' ' + (title || plain.slice(0, 120))).trim();
+            const q = encodeURIComponent(query);
+            // (A DOI needs no button: the DOI in the reference itself is made a link.)
+            return `<div class="sep-ref-actions">` +
+                `<a href="https://philpapers.org/s/${q}" target="_blank" rel="noopener">PhilPapers</a>` +
+                `<a href="https://scholar.google.com/scholar?q=${q}" target="_blank" rel="noopener">Google Scholar</a>` +
+                (withCopy ? `<button type="button" class="sep-ref-copy" data-copy="${escapeHtml(plain)}">${ICONS.copy}<span>Copy</span></button>` : '') +
+                `</div>`;
+        }
+
         /* ---------- Tooltips ---------- */
 
         function initTooltip() {
@@ -3467,6 +3913,12 @@
                 clearTimeout(timeout);
                 labelEl.textContent = label;
                 textEl.innerHTML = html;
+                if (/\\[([]|\$\$/.test(html)) typesetMath(['sep-tip-text']);
+                // Measure the card at its natural width first. Left where it last was (say near
+                // the right edge), it would be squeezed into the little space left there and come
+                // out as a tall, narrow column.
+                tip.style.left = '0px';
+                tip.style.top = '0px';
                 tip.classList.add('show');
 
                 const rects = [...el.getClientRects()];
@@ -3490,6 +3942,18 @@
             const hide = () => { timeout = setTimeout(() => tip.classList.remove('show'), 250); };
             tip.onmouseenter = () => clearTimeout(timeout);
             tip.onmouseleave = hide;
+            tip.addEventListener('click', ev => {
+                const b = ev.target.closest('[data-copy]');
+                if (!b) return;
+                const done = () => { const sp = b.querySelector('span'); if (sp) { sp.textContent = 'Copied'; setTimeout(() => { sp.textContent = 'Copy'; }, 1400); } };
+                (navigator.clipboard && navigator.clipboard.writeText ? navigator.clipboard.writeText(b.dataset.copy) : Promise.reject())
+                    .then(done, () => {
+                        const ta = Object.assign(document.createElement('textarea'), { value: b.dataset.copy });
+                        document.body.appendChild(ta); ta.select();
+                        try { document.execCommand('copy'); done(); } catch (e) {}
+                        ta.remove();
+                    });
+            });
 
             // One pair of listeners for the whole page instead of one per link, so links
             // added later (notes, margin notes) get cards too, without extra work.
@@ -3498,10 +3962,10 @@
                     const entries = citeData.get(a);
                     if (!entries || !entries.length) return;
                     if (entries.length === 1) {
-                        show(a, 'Reference', entries[0].text, ev);
+                        show(a, 'Reference', entries[0].text + refActions(entries[0]), ev);
                     } else {
                         show(a, entries.length + ' references', entries.map(e =>
-                            `<div class="sep-tip-entry"><strong>${escapeHtml(e.author)} (${escapeHtml(e.year)})</strong><br>${e.text}</div>`
+                            `<div class="sep-tip-entry"><strong>${escapeHtml(e.author)} (${escapeHtml(e.year)})</strong><br>${e.text}${refActions(e)}</div>`
                         ).join(''), ev);
                     }
                     return;
@@ -3511,19 +3975,53 @@
                 if (document.documentElement.classList.contains('sep-margin-on')) return;
                 show(a, 'Note ' + m[1], notesData[m[1]], ev);
             };
+            // Links to another entry or a section get a preview after a short pause (0.2s), so
+            // moving the pointer across the text doesn't set off a stream of cards. The download
+            // starts the moment the pointer arrives, so it's usually done by the time the card
+            // opens; if not, the card opens anyway with the link's own words and fills in.
+            let previewTimer;
+            const previewFor = (a, ev) => {
+                const k = previewKind(a);
+                if (!k) return;
+                const pending = k.type === 'entry' ? entryPreview(k) : null;
+                let ready = null;
+                if (pending) pending.then(d => { ready = d; }, () => {});
+                clearTimeout(previewTimer);
+                const card = (label, title, ex) => {
+                    if (!ex.text && !ex.heading) return;
+                    const head = title ? `<strong>${escapeHtml(title)}</strong>` : '';
+                    const sub = ex.heading ? `<strong>${escapeHtml(ex.heading)}</strong>` : '';
+                    show(a, label, [head && !sub ? head : '', sub, ex.text ? `<p>${escapeHtml(ex.text)}</p>` : ''].filter(Boolean).join(''), ev);
+                };
+                const entryCard = d => card(k.hash && d.title ? d.title : 'SEP entry', d.title, d.ex);
+                previewTimer = setTimeout(() => {
+                    if (hovered !== a) return;
+                    if (k.type === 'section') { card('Section', '', previewExcerpt(document, k.hash)); return; }
+                    if (ready) { entryCard(ready); return; }
+                    show(a, 'SEP entry', `<strong>${escapeHtml(a.textContent.replace(/\s+/g, ' ').trim())}</strong><p class="sep-tip-loading">Loading…</p>`, ev);
+                    pending.then(d => { if (hovered === a) entryCard(d); }, () => { if (hovered === a) hide(); });
+                }, 200);
+            };
+            const target = el => {
+                const a = el && el.closest && el.closest('a[href], .sep-cite');
+                if (!a || tip.contains(a)) return null;
+                if (a.matches('.sep-cite, sup a')) return a;
+                return previewKind(a) ? a : null;
+            };
             let hovered = null;
             document.addEventListener('mouseover', ev => {
-                const a = ev.target.closest && ev.target.closest('.sep-cite, sup a');
-                if (!a || a === hovered || tip.contains(a)) return;
+                const a = target(ev.target);
+                if (!a || a === hovered) return;
                 hovered = a;
-                cardFor(a, ev);
+                if (a.matches('.sep-cite, sup a')) cardFor(a, ev);
+                else previewFor(a, ev);
             });
             document.addEventListener('mouseout', ev => {
                 if (!hovered) return;
                 if (ev.relatedTarget && hovered.contains(ev.relatedTarget)) return;
-                const from = ev.target.closest && ev.target.closest('.sep-cite, sup a');
-                if (from !== hovered) return;
+                if (target(ev.target) !== hovered) return;
                 hovered = null;
+                clearTimeout(previewTimer);
                 hide();
             });
         }
@@ -4271,6 +4769,7 @@
                     addNotesToToc();
                     initMarginNotes();
                     refreshActive();
+                    typesetMath(['sep-notes-list', 'sep-margin']);
                 }
                 updateRail();
                 return bibReady
