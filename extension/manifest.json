@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "Better SEP",
+  "version": "1.0",
+  "description": "A calmer, Wikipedia-style reading layout for the Stanford Encyclopedia of Philosophy.",
+  "icons": {
+    "16": "icon16.png",
+    "32": "icon32.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://plato.stanford.edu/*",
+        "https://stanford.library.sydney.edu.au/*",
+        "https://plato.sydney.edu.au/*",
+        "https://seop.illc.uva.nl/*",
+        "https://seop.lovelace.illc.uva.nl/*"
+      ],
+      "js": [
+        "better-sep.js"
+      ],
+      "run_at": "document_start"
+    }
+  ]
+}
