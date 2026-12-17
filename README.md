@@ -7,7 +7,7 @@ A calmer, Wikipedia-style reading layout for the [Stanford Encyclopedia of Philo
 ## Install
 
 - **Userscript** (Tampermonkey, Violentmonkey): [Greasy Fork](https://greasyfork.org/scripts/559863)
-- **Chrome / Edge extension:** [Chrome Web Store](https://chromewebstore.google.com/detail/mcjehahnfdoknoaoddilhebanlmchdik)
+- **Chrome / Edge extension:** [Chrome Web Store](https://chromewebstore.google.com/detail/better-sep/mcjehahnfdoknoaoddilhebanlmchdik)
 
 Both run the same code; the extension starts earlier, so pages never show SEP's original look while loading.
 
