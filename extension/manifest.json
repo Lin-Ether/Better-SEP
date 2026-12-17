@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Better SEP",
-  "version": "1.0",
+  "version": "3.2",
   "description": "A calmer, Wikipedia-style reading layout for the Stanford Encyclopedia of Philosophy.",
   "icons": {
     "16": "icon16.png",

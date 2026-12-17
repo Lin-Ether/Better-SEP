@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.2
+
+From this version on, the userscript and the Chrome extension share one version number.
+
+- **Narrow width:** the contents and text sit more centrally, instead of leaving a wide empty band on the right
+
 ## 3.1 (userscript) / 1.0 (Chrome extension)
 
 - **Faster, steadier loading:** Table of Contents, What's New and Chronological show as they load; nothing jumps or flashes into place

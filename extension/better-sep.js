@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Better SEP
 // @namespace    http://tampermonkey.net/
-// @version      3.1
+// @version      3.2
 // @description  Better UI for Stanford Encyclopedia of Philosophy
 // @author       Ludwig Wittgenstein
 // @match        https://plato.stanford.edu/*
@@ -519,6 +519,10 @@
         }
         /* With notes in the margin, the notes column joins the block. */
         :root.sep-right-on { --notes-sum: calc(var(--gap-n) + var(--note-w)); }
+        /* At Narrow width the spare room is large, and leaning the block far left (as Wikipedia
+           does) left a wide empty band on the right. Narrow leans only slightly: about a third of
+           the spare room goes left, the rest right. */
+        :root.sep-w-narrow { --left-share-base: 0.33; }
         /* With the contents hidden the text centres. */
         :root.sep-toc-hidden { --toc-sum: 0px; --left-share: 0.5; --pad-min: max(var(--pad-base), 74px); }
         ${themeCss}
