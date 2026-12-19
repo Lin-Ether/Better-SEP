@@ -1,5 +1,33 @@
 # Changelog
 
+## 3.4.2.1
+
+- **Formulas:** displayed formulas no longer show a scrollbar underneath; only a formula wider than the column scrolls
+
+## 3.4.2
+
+- **Print:** set like a journal page, in Libertinus Serif at 11.5pt on tighter lines, with restrained headings and more room under the running heads
+- **Print:** references are set ragged-right; stated definitions and theorems ("Definition 4 (…)") start flush; a paragraph carrying on a sentence after a formula or quotation is not indented
+- **Print:** the copyright notice is one small line at the end, without e-mail addresses; italic letters at the end of a line are no longer cut off
+
+## 3.4.1
+
+- **Previews:** links to equations numbered by SEP's maths renderer (e.g. in Gauge Theories in Physics) show the equation
+- **Print:** set in Source Serif instead of EB Garamond, which printed thin; a little more space between lines; the text lines up with the running heads; section numbers sit close to their titles
+
+## 3.4
+
+- **Phones and tablets:** tap a citation, note or link to open its card in a box over the dimmed page, with a "Go to" link to follow it; tap outside to close; the Appearance panel and Cite this entry open the same way, and the page behind stays still; the Appearance panel fits on screen without scrolling; text starts at 17px; pages no longer slide sideways, as wide tables and formulas scroll within their own space
+- **Notes:** older entries whose notes page uses a different layout (e.g. Bayes' Theorem) now get their notes, note cards and Notes section; links like "see footnote 22" show the note
+- **Supplements:** supplementary pages get the full layout, and their citations link to the main entry's bibliography
+- **Previews:** links to figures, tables, equations, theorems and supplements show cards; previews of other entries and supplements can be opened in a new tab; previews appear instantly for this page's own sections
+- **Citations:** year ranges ("1910–1913"), reprint pages ("[56]") and page references with "f" are linked in full; entries that link their own citations to the bibliography (e.g. Game Theory) get reference cards
+- **Cite this entry:** APA and Chicago give the publisher as Stanford University
+- **Formulas:** cards with formulas appear fully rendered; formulas in search results are readable; pages wait less for SEP's maths renderer, and its unfinished maths no longer shows in purple
+- **Displays and tables:** tables, figures and formulas set off on their own are centred, with captions spaced and centred; numbered statements stay on the left; cell spacing, shading and borders read well on every background, and print with light rules
+- **Search:** Search tips open in a panel over the page and return you to your search
+- **Fixes:** entries whose HTML ends the main text too early (e.g. Compositionality) now show in full; linked author names are underlined only on hover; Firefox fixes; contents and Academic Tools tidied
+
 ## 3.3
 
 - **Citations:** far more references now open their bibliography card, including several years by one author ("Dennett 1991, 1992"), works named by title, an entry subject's own works, "(see 1995, 49)", "ibid.", accented names and possessives, and years whose author is named earlier in the paragraph; the link now covers the whole reference, such as "1906 [1991: 183]", "1936/37: 455", "2015, 86, 89–95" and "1997, Part Two"

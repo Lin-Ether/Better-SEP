@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Better SEP
 // @namespace    http://tampermonkey.net/
-// @version      3.3
+// @version      3.4.2.1
 // @description  Better UI for Stanford Encyclopedia of Philosophy
 // @author       Ludwig Wittgenstein
 // @match        https://plato.stanford.edu/*
@@ -71,11 +71,16 @@
         // sans for long texts; the companion to Source Serif, and SEP's own interface face.
         sourcesans: { label: 'Source Sans', sans: true, stack: "'SEP Source Sans 3', 'Source Sans 3', -apple-system, 'Segoe UI', sans-serif",
                     gf: 'Source+Sans+3:ital,wght@0,400;0,600;1,400;1,600', scale: 0.98 },
-        system:   { label: 'System sans', sans: true, stack: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif", scale: 0.94 }
+        system:   { label: 'System sans', sans: true, stack: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif", scale: 0.94 },
+        // For print only (not offered on screen): the face so many typeset papers and books in
+        // philosophy are set in (Libertinus, the continuation of Linux Libertine), so a printed
+        // entry looks like a journal page.
+        libertinus: { label: 'Libertinus Serif', printOnly: true, stack: "'SEP Libertinus Serif', 'Libertinus Serif', Georgia, serif",
+                    gf: 'Libertinus+Serif' }
     };
 
-    // Print is always set in EB Garamond.
-    const PRINT_FONT = 'garamond';
+    // Print is always set in Libertinus Serif (see above).
+    const PRINT_FONT = 'libertinus';
 
     // Text column caps in px. Standard is sized after Wikipedia's content column
     // (about 950px at a 1440px window). Wide is wider, not full-page.
@@ -140,6 +145,9 @@
     // Justified text on a phone-width column leaves wide gaps between words, so phones
     // default to left alignment until the reader picks an alignment themselves.
     const effectiveAlign = () => (!settings.alignChosen && phoneQuery.matches) ? 'left' : settings.align;
+    // Likewise the text size: 19px suits a computer screen but is large on a phone, which
+    // starts at 17px until the reader sets a size.
+    const effectiveSize = () => (!settings.sizeChosen && phoneQuery.matches) ? 17 : settings.size;
     const roomyQuery = mq('(min-width: 1180px)'); // room for a margin-notes column
     const ICONS = {
         reset: '<svg class="sep-ico" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 2.64-6.36"/><path d="M3 4v5h5"/></svg>',
@@ -237,10 +245,10 @@
         if (previewsLoaded) return;
         previewsLoaded = true;
         if (!window.FontFace || !document.fonts) return;
-        const labels = Object.values(FONTS).map(f => f.label);
+        const labels = Object.values(FONTS).filter(f => !f.printOnly).map(f => f.label);
         const chars = encodeURIComponent([...new Set(labels.join(''))].join(''));
         Object.entries(FONTS).forEach(([key, f]) => {
-            if (!f.gf) return;
+            if (!f.gf || f.printOnly) return;
             fetch(`https://fonts.googleapis.com/css2?family=${f.gf.split(':')[0]}&text=${chars}`)
                 .then(r => r.ok ? r.text() : '')
                 .then(css => {
@@ -276,7 +284,7 @@
         }
         shownFont = fontKey;
         const f = FONTS[fontKey];
-        r.style.setProperty('--fs', (settings.size * (f.scale || 1)).toFixed(2) + 'px');
+        r.style.setProperty('--fs', (effectiveSize() * (f.scale || 1)).toFixed(2) + 'px');
         r.style.setProperty('--lh', settings.lh);
         const w = WIDTHS[settings.width];
         r.style.setProperty('--text-max', w + 'px');
@@ -293,7 +301,7 @@
         const theme = resolvedTheme();
         if (r.dataset.sepTheme && r.dataset.sepTheme !== theme) {
             r.classList.add('sep-theme-switching');
-            requestAnimationFrame(() => requestAnimationFrame(() => r.classList.remove('sep-theme-switching')));
+            window.requestAnimationFrame(() => window.requestAnimationFrame(() => r.classList.remove('sep-theme-switching')));
         }
         r.dataset.sepTheme = theme;
         r.classList.toggle('sep-toc-hidden', settings.toc === 'hide');
@@ -306,16 +314,23 @@
     // Formulas in content the script adds itself (the notes, margin notes, hover cards) are
     // handed to the page's MathJax, which only typeset what was there when it ran. This runs in
     // the page's own context, where MathJax lives (an extension's code can't reach it directly).
-    function typesetMath(ids) {
+    // (onDone, if given, runs once the formulas are typeset, or straight away when there is no
+    // MathJax; the page's script signals it with an event, as it can't call back directly)
+    let typesetSeq = 0;
+    function typesetMath(ids, onDone) {
+        const token = 'sep-typeset-' + (++typesetSeq);
+        if (onDone) document.addEventListener(token, () => onDone(), { once: true });
         const s = document.createElement('script');
-        s.textContent = `(function (ids) {
+        s.textContent = `(function (ids, token) {
+            var done = function () { document.dispatchEvent(new Event(token)); };
             var els = ids.map(function (i) { return document.getElementById(i); }).filter(Boolean);
-            if (!els.length || !window.MathJax) return;
+            if (!els.length || !window.MathJax) return done();
             try {
-                if (MathJax.typesetPromise) MathJax.typesetPromise(els);
-                else if (MathJax.Hub) els.forEach(function (e) { MathJax.Hub.Queue(['Typeset', MathJax.Hub, e]); });
-            } catch (e) {}
-        })(${JSON.stringify(ids)});`;
+                if (MathJax.typesetPromise) MathJax.typesetPromise(els).then(done, done);
+                else if (MathJax.Hub) { els.forEach(function (e) { MathJax.Hub.Queue(['Typeset', MathJax.Hub, e]); }); MathJax.Hub.Queue(done); }
+                else done();
+            } catch (e) { done(); }
+        })(${JSON.stringify(ids)}, ${JSON.stringify(token)});`;
         (document.head || document.documentElement).appendChild(s);
         s.remove();
     }
@@ -334,9 +349,9 @@
         const box = `font-family: ${pf}; font-size: 8.5pt; font-style: italic; color: #333;`;
         el.textContent = `@media print {
             @page {
-                margin: 26mm 35mm 28mm;
-                @top-left { content: ${cssStr('Stanford Encyclopedia of Philosophy')}; ${box} vertical-align: bottom; padding-bottom: 5mm; }
-                @top-right { content: ${cssStr(printTitle)}; ${box} vertical-align: bottom; padding-bottom: 5mm; }
+                margin: 30mm 35mm 28mm;
+                @top-left { content: ${cssStr('Stanford Encyclopedia of Philosophy')}; ${box} vertical-align: bottom; padding-bottom: 9mm; }
+                @top-right { content: ${cssStr(printTitle)}; ${box} vertical-align: bottom; padding-bottom: 9mm; }
                 @bottom-center { content: counter(page); font-family: ${pf}; font-size: 9pt; color: #222; vertical-align: top; padding-top: 6mm; }
             }
             /* Page 1 has its own letterhead in the page itself (#sep-print-brand), not running heads. */
@@ -350,6 +365,7 @@
     function setSetting(key, value) {
         settings[key] = value;
         if (key === 'align') settings.alignChosen = true;
+        if (key === 'size') settings.sizeChosen = true;
         if (key === 'theme') {
             const t = THEMES[value];
             if (t.dark) settings.darkTheme = value; else settings.lightTheme = value;
@@ -490,7 +506,39 @@
 @font-face { font-family: 'SEP Spectral'; font-style: italic; font-display: block; font-weight: 600; src: url(https://cdn.jsdelivr.net/npm/@fontsource/spectral@5.3.1/files/spectral-cyrillic-600-italic.woff2) format('woff2'), url(https://cdn.jsdelivr.net/npm/@fontsource/spectral@5.3.1/files/spectral-cyrillic-600-italic.woff) format('woff'); unicode-range: U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116; }
 @font-face { font-family: 'SEP Spectral'; font-style: italic; font-display: block; font-weight: 600; src: url(https://cdn.jsdelivr.net/npm/@fontsource/spectral@5.3.1/files/spectral-vietnamese-600-italic.woff2) format('woff2'), url(https://cdn.jsdelivr.net/npm/@fontsource/spectral@5.3.1/files/spectral-vietnamese-600-italic.woff) format('woff'); unicode-range: U+0102-0103,U+0110-0111,U+0128-0129,U+0168-0169,U+01A0-01A1,U+01AF-01B0,U+0300-0301,U+0303-0304,U+0308-0309,U+0323,U+0329,U+1EA0-1EF9,U+20AB; }
 @font-face { font-family: 'SEP Spectral'; font-style: italic; font-display: block; font-weight: 600; src: url(https://cdn.jsdelivr.net/npm/@fontsource/spectral@5.3.1/files/spectral-latin-ext-600-italic.woff2) format('woff2'), url(https://cdn.jsdelivr.net/npm/@fontsource/spectral@5.3.1/files/spectral-latin-ext-600-italic.woff) format('woff'); unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
-@font-face { font-family: 'SEP Spectral'; font-style: italic; font-display: block; font-weight: 600; src: url(https://cdn.jsdelivr.net/npm/@fontsource/spectral@5.3.1/files/spectral-latin-600-italic.woff2) format('woff2'), url(https://cdn.jsdelivr.net/npm/@fontsource/spectral@5.3.1/files/spectral-latin-600-italic.woff) format('woff'); unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }`;
+@font-face { font-family: 'SEP Spectral'; font-style: italic; font-display: block; font-weight: 600; src: url(https://cdn.jsdelivr.net/npm/@fontsource/spectral@5.3.1/files/spectral-latin-600-italic.woff2) format('woff2'), url(https://cdn.jsdelivr.net/npm/@fontsource/spectral@5.3.1/files/spectral-latin-600-italic.woff) format('woff'); unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: 'SEP Libertinus Serif'; font-style: normal; font-display: block; font-weight: 400; src: url(https://cdn.jsdelivr.net/npm/@fontsource/libertinus-serif@5.3.0/files/libertinus-serif-cyrillic-ext-400-normal.woff2) format('woff2'); unicode-range: U+0460-052F,U+1C80-1C8A,U+20B4,U+2DE0-2DFF,U+A640-A69F,U+FE2E-FE2F; }
+@font-face { font-family: 'SEP Libertinus Serif'; font-style: normal; font-display: block; font-weight: 400; src: url(https://cdn.jsdelivr.net/npm/@fontsource/libertinus-serif@5.3.0/files/libertinus-serif-cyrillic-400-normal.woff2) format('woff2'); unicode-range: U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116; }
+@font-face { font-family: 'SEP Libertinus Serif'; font-style: normal; font-display: block; font-weight: 400; src: url(https://cdn.jsdelivr.net/npm/@fontsource/libertinus-serif@5.3.0/files/libertinus-serif-greek-ext-400-normal.woff2) format('woff2'); unicode-range: U+1F00-1FFF; }
+@font-face { font-family: 'SEP Libertinus Serif'; font-style: normal; font-display: block; font-weight: 400; src: url(https://cdn.jsdelivr.net/npm/@fontsource/libertinus-serif@5.3.0/files/libertinus-serif-greek-400-normal.woff2) format('woff2'); unicode-range: U+0370-0377,U+037A-037F,U+0384-038A,U+038C,U+038E-03A1,U+03A3-03FF; }
+@font-face { font-family: 'SEP Libertinus Serif'; font-style: normal; font-display: block; font-weight: 400; src: url(https://cdn.jsdelivr.net/npm/@fontsource/libertinus-serif@5.3.0/files/libertinus-serif-hebrew-400-normal.woff2) format('woff2'); unicode-range: U+0307-0308,U+0590-05FF,U+200C-2010,U+20AA,U+25CC,U+FB1D-FB4F; }
+@font-face { font-family: 'SEP Libertinus Serif'; font-style: normal; font-display: block; font-weight: 400; src: url(https://cdn.jsdelivr.net/npm/@fontsource/libertinus-serif@5.3.0/files/libertinus-serif-vietnamese-400-normal.woff2) format('woff2'); unicode-range: U+0102-0103,U+0110-0111,U+0128-0129,U+0168-0169,U+01A0-01A1,U+01AF-01B0,U+0300-0301,U+0303-0304,U+0308-0309,U+0323,U+0329,U+1EA0-1EF9,U+20AB; }
+@font-face { font-family: 'SEP Libertinus Serif'; font-style: normal; font-display: block; font-weight: 400; src: url(https://cdn.jsdelivr.net/npm/@fontsource/libertinus-serif@5.3.0/files/libertinus-serif-latin-ext-400-normal.woff2) format('woff2'); unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+@font-face { font-family: 'SEP Libertinus Serif'; font-style: normal; font-display: block; font-weight: 400; src: url(https://cdn.jsdelivr.net/npm/@fontsource/libertinus-serif@5.3.0/files/libertinus-serif-latin-400-normal.woff2) format('woff2'); unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: 'SEP Libertinus Serif'; font-style: italic; font-display: block; font-weight: 400; src: url(https://cdn.jsdelivr.net/npm/@fontsource/libertinus-serif@5.3.0/files/libertinus-serif-cyrillic-ext-400-italic.woff2) format('woff2'); unicode-range: U+0460-052F,U+1C80-1C8A,U+20B4,U+2DE0-2DFF,U+A640-A69F,U+FE2E-FE2F; }
+@font-face { font-family: 'SEP Libertinus Serif'; font-style: italic; font-display: block; font-weight: 400; src: url(https://cdn.jsdelivr.net/npm/@fontsource/libertinus-serif@5.3.0/files/libertinus-serif-cyrillic-400-italic.woff2) format('woff2'); unicode-range: U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116; }
+@font-face { font-family: 'SEP Libertinus Serif'; font-style: italic; font-display: block; font-weight: 400; src: url(https://cdn.jsdelivr.net/npm/@fontsource/libertinus-serif@5.3.0/files/libertinus-serif-greek-ext-400-italic.woff2) format('woff2'); unicode-range: U+1F00-1FFF; }
+@font-face { font-family: 'SEP Libertinus Serif'; font-style: italic; font-display: block; font-weight: 400; src: url(https://cdn.jsdelivr.net/npm/@fontsource/libertinus-serif@5.3.0/files/libertinus-serif-greek-400-italic.woff2) format('woff2'); unicode-range: U+0370-0377,U+037A-037F,U+0384-038A,U+038C,U+038E-03A1,U+03A3-03FF; }
+@font-face { font-family: 'SEP Libertinus Serif'; font-style: italic; font-display: block; font-weight: 400; src: url(https://cdn.jsdelivr.net/npm/@fontsource/libertinus-serif@5.3.0/files/libertinus-serif-hebrew-400-italic.woff2) format('woff2'); unicode-range: U+0307-0308,U+0590-05FF,U+200C-2010,U+20AA,U+25CC,U+FB1D-FB4F; }
+@font-face { font-family: 'SEP Libertinus Serif'; font-style: italic; font-display: block; font-weight: 400; src: url(https://cdn.jsdelivr.net/npm/@fontsource/libertinus-serif@5.3.0/files/libertinus-serif-vietnamese-400-italic.woff2) format('woff2'); unicode-range: U+0102-0103,U+0110-0111,U+0128-0129,U+0168-0169,U+01A0-01A1,U+01AF-01B0,U+0300-0301,U+0303-0304,U+0308-0309,U+0323,U+0329,U+1EA0-1EF9,U+20AB; }
+@font-face { font-family: 'SEP Libertinus Serif'; font-style: italic; font-display: block; font-weight: 400; src: url(https://cdn.jsdelivr.net/npm/@fontsource/libertinus-serif@5.3.0/files/libertinus-serif-latin-ext-400-italic.woff2) format('woff2'); unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+@font-face { font-family: 'SEP Libertinus Serif'; font-style: italic; font-display: block; font-weight: 400; src: url(https://cdn.jsdelivr.net/npm/@fontsource/libertinus-serif@5.3.0/files/libertinus-serif-latin-400-italic.woff2) format('woff2'); unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: 'SEP Libertinus Serif'; font-style: normal; font-display: block; font-weight: 600; src: url(https://cdn.jsdelivr.net/npm/@fontsource/libertinus-serif@5.3.0/files/libertinus-serif-cyrillic-ext-600-normal.woff2) format('woff2'); unicode-range: U+0460-052F,U+1C80-1C8A,U+20B4,U+2DE0-2DFF,U+A640-A69F,U+FE2E-FE2F; }
+@font-face { font-family: 'SEP Libertinus Serif'; font-style: normal; font-display: block; font-weight: 600; src: url(https://cdn.jsdelivr.net/npm/@fontsource/libertinus-serif@5.3.0/files/libertinus-serif-cyrillic-600-normal.woff2) format('woff2'); unicode-range: U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116; }
+@font-face { font-family: 'SEP Libertinus Serif'; font-style: normal; font-display: block; font-weight: 600; src: url(https://cdn.jsdelivr.net/npm/@fontsource/libertinus-serif@5.3.0/files/libertinus-serif-greek-ext-600-normal.woff2) format('woff2'); unicode-range: U+1F00-1FFF; }
+@font-face { font-family: 'SEP Libertinus Serif'; font-style: normal; font-display: block; font-weight: 600; src: url(https://cdn.jsdelivr.net/npm/@fontsource/libertinus-serif@5.3.0/files/libertinus-serif-greek-600-normal.woff2) format('woff2'); unicode-range: U+0370-0377,U+037A-037F,U+0384-038A,U+038C,U+038E-03A1,U+03A3-03FF; }
+@font-face { font-family: 'SEP Libertinus Serif'; font-style: normal; font-display: block; font-weight: 600; src: url(https://cdn.jsdelivr.net/npm/@fontsource/libertinus-serif@5.3.0/files/libertinus-serif-hebrew-600-normal.woff2) format('woff2'); unicode-range: U+0307-0308,U+0590-05FF,U+200C-2010,U+20AA,U+25CC,U+FB1D-FB4F; }
+@font-face { font-family: 'SEP Libertinus Serif'; font-style: normal; font-display: block; font-weight: 600; src: url(https://cdn.jsdelivr.net/npm/@fontsource/libertinus-serif@5.3.0/files/libertinus-serif-vietnamese-600-normal.woff2) format('woff2'); unicode-range: U+0102-0103,U+0110-0111,U+0128-0129,U+0168-0169,U+01A0-01A1,U+01AF-01B0,U+0300-0301,U+0303-0304,U+0308-0309,U+0323,U+0329,U+1EA0-1EF9,U+20AB; }
+@font-face { font-family: 'SEP Libertinus Serif'; font-style: normal; font-display: block; font-weight: 600; src: url(https://cdn.jsdelivr.net/npm/@fontsource/libertinus-serif@5.3.0/files/libertinus-serif-latin-ext-600-normal.woff2) format('woff2'); unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+@font-face { font-family: 'SEP Libertinus Serif'; font-style: normal; font-display: block; font-weight: 600; src: url(https://cdn.jsdelivr.net/npm/@fontsource/libertinus-serif@5.3.0/files/libertinus-serif-latin-600-normal.woff2) format('woff2'); unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: 'SEP Libertinus Serif'; font-style: italic; font-display: block; font-weight: 600; src: url(https://cdn.jsdelivr.net/npm/@fontsource/libertinus-serif@5.3.0/files/libertinus-serif-cyrillic-ext-600-italic.woff2) format('woff2'); unicode-range: U+0460-052F,U+1C80-1C8A,U+20B4,U+2DE0-2DFF,U+A640-A69F,U+FE2E-FE2F; }
+@font-face { font-family: 'SEP Libertinus Serif'; font-style: italic; font-display: block; font-weight: 600; src: url(https://cdn.jsdelivr.net/npm/@fontsource/libertinus-serif@5.3.0/files/libertinus-serif-cyrillic-600-italic.woff2) format('woff2'); unicode-range: U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116; }
+@font-face { font-family: 'SEP Libertinus Serif'; font-style: italic; font-display: block; font-weight: 600; src: url(https://cdn.jsdelivr.net/npm/@fontsource/libertinus-serif@5.3.0/files/libertinus-serif-greek-ext-600-italic.woff2) format('woff2'); unicode-range: U+1F00-1FFF; }
+@font-face { font-family: 'SEP Libertinus Serif'; font-style: italic; font-display: block; font-weight: 600; src: url(https://cdn.jsdelivr.net/npm/@fontsource/libertinus-serif@5.3.0/files/libertinus-serif-greek-600-italic.woff2) format('woff2'); unicode-range: U+0370-0377,U+037A-037F,U+0384-038A,U+038C,U+038E-03A1,U+03A3-03FF; }
+@font-face { font-family: 'SEP Libertinus Serif'; font-style: italic; font-display: block; font-weight: 600; src: url(https://cdn.jsdelivr.net/npm/@fontsource/libertinus-serif@5.3.0/files/libertinus-serif-hebrew-600-italic.woff2) format('woff2'); unicode-range: U+0307-0308,U+0590-05FF,U+200C-2010,U+20AA,U+25CC,U+FB1D-FB4F; }
+@font-face { font-family: 'SEP Libertinus Serif'; font-style: italic; font-display: block; font-weight: 600; src: url(https://cdn.jsdelivr.net/npm/@fontsource/libertinus-serif@5.3.0/files/libertinus-serif-vietnamese-600-italic.woff2) format('woff2'); unicode-range: U+0102-0103,U+0110-0111,U+0128-0129,U+0168-0169,U+01A0-01A1,U+01AF-01B0,U+0300-0301,U+0303-0304,U+0308-0309,U+0323,U+0329,U+1EA0-1EF9,U+20AB; }
+@font-face { font-family: 'SEP Libertinus Serif'; font-style: italic; font-display: block; font-weight: 600; src: url(https://cdn.jsdelivr.net/npm/@fontsource/libertinus-serif@5.3.0/files/libertinus-serif-latin-ext-600-italic.woff2) format('woff2'); unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+@font-face { font-family: 'SEP Libertinus Serif'; font-style: italic; font-display: block; font-weight: 600; src: url(https://cdn.jsdelivr.net/npm/@fontsource/libertinus-serif@5.3.0/files/libertinus-serif-latin-600-italic.woff2) format('woff2'); unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }`;
 
     const css = `
         ${FONT_FACES}
@@ -506,8 +554,10 @@
             --fs: 19px; --lh: 1.7;
             --body-font: 'SEP Source Serif 4', Georgia, serif;
             --title-font: 'SEP Source Serif 4', Georgia, serif;
-            --print-font: 'SEP EB Garamond', 'EB Garamond', Garamond, serif;
-            --print-size: 11pt; --print-lh: 1.42;
+            --print-font: 'SEP Libertinus Serif', 'Libertinus Serif', Georgia, serif;
+            /* (set as a journal page: Libertinus at 11.5pt, whose letters are small for their size,
+               on about 1.33 lines) */
+            --print-size: 11.5pt; --print-lh: 1.33;
             --align: justify; --hyph: auto;
             /* Geometry: contents, text and (optional) margin notes form one block,
                and the block is centred, so the spare width is shared equally
@@ -675,6 +725,7 @@
         #search.sep-has-value .sep-clear { display: flex; }
 
         /* Suggestions */
+        #sep-suggest, .sep-tips-body { overscroll-behavior: contain; }
         #sep-suggest {
             position: absolute; left: 0; right: 0; top: calc(100% + 8px); z-index: 10002;
             display: none; max-height: min(460px, 70vh); overflow-y: auto;
@@ -702,6 +753,30 @@
         .sep-sg-head .sep-sg-label { padding-right: 0; }
         .sep-sg-tips { font-size: 11.5px; font-weight: 500; color: var(--text-muted) !important; text-decoration: none !important; padding-top: 6px; }
         .sep-sg-tips:hover { color: var(--text) !important; }
+        /* Search tips, over the page */
+        #sep-tips { position: fixed; inset: 0; z-index: 9600; display: none; align-items: flex-start; justify-content: center;
+            padding: 9vh 16px 16px; background: rgba(0, 0, 0, 0.28); }
+        #sep-tips.show { display: flex; }
+        :root.sep-tips-open { overflow: hidden; scrollbar-gutter: stable; }   /* (the scrollbar's space is kept, so nothing shifts) */
+        .sep-tips-card:focus { outline: none; }
+        .sep-tips-card { width: min(620px, 100%); max-height: 80vh; display: flex; flex-direction: column; background: var(--bg-tooltip);
+            border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow); overflow: hidden; font-family: var(--ui); color: var(--text); }
+        .sep-tips-head { display: flex; align-items: center; justify-content: space-between; padding: 16px 18px 10px 24px; border-bottom: 1px solid var(--border); }
+        .sep-tips-head h2 { margin: 0 !important; padding: 0 !important; border: none !important; font: 600 17px/1.3 var(--ui) !important; color: var(--text) !important; }
+        .sep-tips-close { background: none; border: none; padding: 6px; border-radius: 8px; color: var(--text-muted); cursor: pointer; display: inline-flex; }
+        .sep-tips-close:hover { background: var(--bg-toc); color: var(--text); }
+        .sep-tips-body { overflow-y: auto; padding: 6px 24px 20px; font-size: 14.5px; line-height: 1.6; color: var(--text-secondary); }
+        .sep-tips-body > p { margin: 10px 0 6px; }
+        .sep-tips-body ul { list-style: none; margin: 0; padding: 0; }
+        .sep-tips-body li { padding: 12px 0; border-top: 1px solid var(--border); }
+        .sep-tips-body li:first-child { border-top: none; }
+        .sep-tips-body .cap-label { display: block; font-weight: 600; color: var(--text); margin-bottom: 2px; text-transform: none !important; letter-spacing: 0 !important; font-size: 14.5px !important; }
+        .sep-tips-close:focus:not(:focus-visible) { outline: none; box-shadow: none; }
+        .sep-tips-body .ex-search { border: none !important; }
+        .sep-tips-body .cap-label + br { display: none; }
+        .sep-tips-body u { text-decoration: none; font-size: 12.5px; font-weight: 500; color: var(--text-muted); }
+        .sep-tips-body .ex-search { font: 13px var(--mono); color: var(--text); background: var(--bg-toc); padding: 1px 6px; border-radius: 5px; white-space: nowrap; }
+        .sep-tips-body a { color: var(--link); }
 
         /* Floating search, opened with "/" or the sticky bar's search button once the header is out of view */
         #sep-search-backdrop { position: fixed; inset: 0; z-index: 100002; background: rgba(0,0,0,0.28); display: none; }
@@ -1123,7 +1198,9 @@
         }
         :root.sep-site.sep-page-search .result_author { order: 2; margin: 3px 0 0 !important; font: 13.5px/1.5 var(--ui) !important; color: var(--text-muted) !important; }
         :root.sep-site.sep-page-search .result_snippet { order: 3; margin: 8px 0 0 !important; font: 15.5px/1.6 var(--site-font) !important; color: var(--text-secondary) !important; }
-        :root.sep-site.sep-page-search .result_snippet b { font-weight: 600 !important; color: var(--text) !important; }
+:root.sep-site.sep-page-search .result_snippet b { font-weight: 600 !important; color: var(--text) !important; }
+        .result_snippet .sep-tex { font-style: italic; }
+        .result_snippet .sep-tex sub, .result_snippet .sep-tex sup { font-size: 0.72em; line-height: 0; }
         :root.sep-site.sep-page-search .result_url { display: none !important; }
         :root.sep-site.sep-page-search .PagingNav {
             display: flex !important; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px; width: auto !important;
@@ -1463,6 +1540,47 @@
         .sep-note-content p + p, .sep-mnote-body p + p, #sep-tip-text p + p { margin-top: 0.5em !important; }
         #sep-tip-text strong + p { margin-top: 4px !important; }
         #sep-tip-text .sep-tip-loading { color: var(--text-muted); }
+        #sep-tip.sep-tip-pending { visibility: hidden !important; }
+        #sep-scrim { display: none; position: fixed; inset: 0; z-index: 10000; background: rgba(0, 0, 0, 0.32); touch-action: none; }
+        #sep-tip .sep-goto { margin-top: 10px; }
+        #sep-tip .sep-ref-actions + .sep-goto { margin-top: 6px; padding-top: 0; border-top: none; }
+        /* Nothing in the text may make the page wider than the screen (on a phone the whole page
+           would then slide sideways): long web addresses break, and wide tables and displayed
+           formulas scroll sideways within their own space. */
+        #aueditable :is(p, li, dd, dt, div, blockquote, td) { overflow-wrap: break-word; }
+        /* (a displayed formula scrolls only when it really is wider than the column, which is
+           checked once it's typeset; a scroll box on every formula showed a scrollbar under
+           each one, as the numbered ones are a pixel or two wider than their space) */
+        @media screen { #aueditable .sep-math-scroll { max-width: 100%; overflow-x: auto; overflow-y: hidden; } }
+        @media screen and (max-width: 859px) {   /* (screens only: a printed page is narrow too) */
+            /* (and as a last guard, nothing in the article can widen the page on a phone; "clip",
+               unlike "hidden", leaves the sticky bars working) */
+            body { overflow-x: clip; }
+            :is(#container, #article, #aueditable, #main-text, #preamble, #sep-notes) { overflow-x: clip; }
+            #aueditable .MathJax_Preview { display: inline-block; max-width: 100%; overflow-x: auto; vertical-align: bottom; }
+            #main-text table:not(:is(td, th) table):not(.sep-table-scroll table) { display: block; width: max-content; max-width: 100%; overflow-x: auto; }
+            #main-text table.sep-table-center:not(:is(td, th) table) { margin-left: auto !important; margin-right: auto !important; }
+        }
+        /* SEP colours its maths purple while the older renderer is still working on it (the quick
+           first draft it shows before the finished formula). In the text colour instead, the
+           draft reads as ordinary maths and the switch to the final version is barely noticed;
+           purple also clashes with the coloured and dark backgrounds. */
+        .MathJax_Preview, .MathJax_Preview *, .MathJax_PHTML, .MathJax_PHTML * { color: var(--text) !important; }
+        /* Figure and table previews: a copy of the figure itself, scaled to the card. */
+        #sep-tip.sep-tip-wide { max-width: min(796px, calc(100vw - 24px)); }
+        /* (SEP sizes figures as a share of the space around them, 85% or 100%; in a card that would
+           stretch the card to its widest, so the copy is sized by its picture instead) */
+        #sep-tip .sep-tip-figure { margin: 0 auto !important; padding: 0 !important; border: none !important; text-align: center; font-size: 0.88em; max-height: 70vh; overflow: auto;
+            width: auto !important; max-width: 100% !important; display: table; }
+        #sep-tip .sep-tip-figure img, #sep-tip .sep-tip-figure svg { max-width: 100% !important; height: auto !important; display: block; margin: 0 auto; }
+        #sep-tip:not(.sep-tip-wide) .sep-tip-figure { font-size: 1em; }
+        #sep-tip .sep-tip-figure table { margin: 0 auto !important; }
+        #sep-tip .sep-tip-figure p { margin: 0.4em 0 0 !important; text-indent: 0 !important; }
+        /* (a passage, "Theorem 1 …", reads as text: left-aligned, the card's own size) */
+        #sep-tip .sep-tip-passage { display: block; text-align: left; font-size: 1em; max-height: 60vh; }
+        #sep-tip .sep-tip-passage > :first-child { margin-top: 0 !important; }
+        #sep-tip .sep-tip-passage :is(ol, ul) { margin: 0.4em 0 0 !important; padding-left: 1.4em !important; }
+        #sep-tip-text mjx-merror, #sep-tip-text .merror, #sep-tip-text [data-mjx-error] { color: inherit !important; background: none !important; border: none !important; }
         #sep-tip-text > strong { color: var(--text); }
 
         /* ---------- Title block: a journal article opening ---------- */
@@ -1483,9 +1601,14 @@
         .sep-byline { font-family: var(--title-font); color: var(--text); line-height: 1.4; }
         .sep-byline .authors { font-size: 1em; font-variant-caps: small-caps; letter-spacing: 0.04em; }
         .sep-byline .authors:empty { min-height: 1.4em; }
-        .sep-byline .authors a { color: var(--text) !important; }
+        /* Author names that link to the author's page: in the name's own colour, rather than
+           link blue in the title block, plain at rest; pointed at, a faint underline appears. */
+        #sep-header .sep-byline .authors a, .sep-byline .authors a {
+            color: var(--text) !important; text-decoration: underline !important; text-decoration-thickness: 1px !important;
+            text-decoration-color: transparent !important; text-underline-offset: 0.22em; transition: text-decoration-color .15s;
+        }
         :root.sep-sans .sep-byline .authors { font-variant-caps: normal; letter-spacing: 0; font-size: 1em; font-weight: 500; }
-        .sep-byline .authors a:hover { color: var(--link) !important; text-decoration: none !important; }
+        #sep-header .sep-byline .authors a:hover, .sep-byline .authors a:hover { color: var(--text) !important; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent) !important; }
         /* The dates are reference information, not part of the title: small, upright, in the
            interface type, so they sit quietly under the authors instead of competing with them. */
         .sep-byline .dates { margin-top: 0.55em; font: 400 12.5px/1.5 var(--ui); letter-spacing: 0.01em; color: var(--text-muted); }
@@ -1510,13 +1633,88 @@
         a:focus:not(:focus-visible), button:focus:not(:focus-visible), input:focus:not(:focus-visible) { outline: none !important; }
         #navigation a:focus-visible { outline: 2px solid var(--link) !important; outline-offset: 1px; }
         sup a { font-family: var(--ui); font-size: 0.66em !important; font-weight: 500; padding: 1px 2px; border-radius: 3px; }
-        sup a:hover { background: var(--link) !important; color: var(--bg) !important; text-decoration: none !important; }
+        /* (on a touch screen the small number gets an invisible margin of tap area around it,
+           so a fingertip needn't land exactly on it) */
+        @media (pointer: coarse) {
+            sup a { position: relative; }
+            sup a::before { content: ""; position: absolute; inset: -12px -8px; }
+        }
+        /* (only where there's a real pointer: a touch screen keeps "hover" after a tap, which
+           left a tall blue block on the number) */
+        @media (hover: hover) { sup a:hover { background: var(--link) !important; color: var(--bg) !important; text-decoration: none !important; } }
+        /* Links that open a card on a tap don't flash the browser's tap highlight: the card is
+           the response. */
+        :is(sup a, .sep-cite, a.sep-secref, a.sep-biblink) { -webkit-tap-highlight-color: transparent; }
+        /* Displays (a table or a one-line formula set off on its own) are centred, like
+           displayed formulas and tables in print, and have no quotation rule. */
+        blockquote.sep-bq-numbered { border-left: none !important; color: var(--text) !important; font-size: 1em; }
+        blockquote.sep-bq-numbered table { margin-left: 0 !important; margin-right: auto !important; }
+        blockquote.sep-bq-display { border-left: none !important; padding-left: 0 !important; text-align: center !important; }
+        #aueditable table + :is(p, div).center + table, #aueditable table + table, #aueditable .figure + .figure { margin-top: 1.6em !important; }
+        /* (a caption above its table, "Table 1" then the table, stays close to it) */
+        #aueditable :is(p, div).center:not(table + *) + table { margin-top: 0.75em !important; }
+        /* (the same when the caption is an old <center> line, and the table sits in its own
+           <center> just after it) */
+        #aueditable center:not(:has(table, img)) + :is(table, center:has(> table:first-child)) { margin-top: 0 !important; }
+        #aueditable center:not(:has(table, img)) + center > table:first-child, #aueditable center:not(:has(table, img)) + table { margin-top: 0.35em !important; }
+        #aueditable :is(h3, h4) + center:not(:has(table, img)) { margin-top: 0.9em !important; }
+        /* (captions written as the table's own <caption>: the same small gap, above or below) */
+        #main-text caption { padding: 0 0 0.6em !important; }
+        #main-text caption.capbottom, #main-text table[style*="caption-side: bottom"] caption { padding: 0.6em 0 0 !important; }
+        /* Any table in the text has room above and below, so it doesn't run into the paragraphs
+           around it, and lines within a cell aren't squeezed together. */
+        /* (not for tables inside a quotation or a figure box, which have room of their own) */
+        #main-text :is(table, .sep-table-scroll):not(:is(td, th, li, blockquote, .figure) *) { margin-top: 1.4em; margin-bottom: 1.4em; }
+        /* (SEP's stylesheet sets cells to "normal" line spacing, tighter than the text) */
+        #main-text :is(td, th) { line-height: 1.45 !important; }
+        /* A list or paragraph in a cell starts at the cell's top, level with its neighbours. */
+        #main-text :is(td, th) > :first-child { margin-top: 0 !important; }
+        #aueditable table.sep-grid > * > tr > :is(td, th), #aueditable table.sep-grid > tr > :is(td, th) { padding: 0.35em 0.65em !important; }
+        #main-text :is(td, th) > :last-child { margin-bottom: 0 !important; }
+        /* (a caption under its table, not touching the table's bottom rule) */
+        #aueditable table + :is(p, div).center, #aueditable table + p:has(.figlabel), #aueditable .sep-table-scroll + :is(p, div).center { margin-top: 0.6em !important; }
+        /* Captions are centred under (or over) what they caption: SEP marks some as centred
+           and leaves others to its own stylesheet, which the justified text would override. */
+        #aueditable .figure p:has(.figlabel), #aueditable p:has(> .figlabel:first-child), #aueditable :is(p, div).center, #aueditable p[align="center" i],
+        #aueditable .figure > p:only-of-type { text-align: center !important; text-align-last: center !important; text-indent: 0 !important; hyphens: manual !important; }
+        /* A figure's caption sits a little apart from the picture above it. */
+        #aueditable .figure :is(p, div).center, #aueditable .figure p:has(.figlabel),
+        #aueditable :is(img, p.sep-fig-block) + :is(p, div).center, #aueditable blockquote.sep-bq-display :is(p, div):has(.figlabel) { margin-top: 0.8em !important; }
+        /* Room after a figure or table (and its caption) before the text carries on. */
+        #main-text .figure, #preamble .figure { margin-bottom: 1.6em !important; }
+        /* …and before it, even straight after a heading */
+        #main-text :is(.figure, p.sep-fig-block, blockquote.sep-bq-display), #main-text table.sep-table-center:not(:is(p, div).center + table, table + table) { margin-top: 1.4em !important; }
+        #main-text table.sep-table-center + :is(p, div).center, #main-text table.sep-table-center + p:has(.figlabel) { margin-bottom: 1.6em !important; }
+        #main-text table.sep-table-center:not(:has(+ :is(p, div).center)) { margin-bottom: 1.6em !important; }
+        #main-text blockquote.sep-bq-display { margin-bottom: 1.6em !important; }
+        /* Academic Tools: a plain list of links lined up with its heading, not an indented
+           quotation; SEP's small icons beside each line are left out. */
+        #academic-tools blockquote { border-left: none !important; padding-left: 0 !important; margin-left: 0 !important; margin-right: 0 !important; color: var(--text) !important; font-size: 1em; }
+        #academic-tools table { margin: 0 !important; }
+        #academic-tools td:has(> img:only-child), #academic-tools td:has(> a:only-child > img:only-child) { display: none !important; }
+        #academic-tools td { padding: 0.15em 0 !important; }
+        .sep-table-scroll { overflow-x: auto; max-width: 100%; -webkit-overflow-scrolling: touch; }
+        #aueditable p.sep-fig-block { text-align: center !important; text-indent: 0 !important; }
+        blockquote.sep-bq-display img { display: inline-block; }
+        blockquote.sep-bq-display table, #aueditable table.sep-table-center { margin-left: auto !important; margin-right: auto !important; text-align: left; }
+        /* (a caption SEP marks align="left" is centred with its table) */
+        blockquote.sep-bq-display :is(div, p, span)[align] { text-align: center !important; }
+        /* (a formula display is centred as a block, so a several-line argument keeps its lines
+           aligned with each other) */
+        blockquote.sep-bq-formula { display: table; margin-left: auto !important; margin-right: auto !important; text-align: left !important; font-size: 1em; color: var(--text) !important; }
+        #aueditable table.sep-framed > * > tr > :first-child, #aueditable table.sep-framed > tr > :first-child { padding-left: 0.7em !important; }
+        #aueditable table.sep-framed > * > tr > :last-child, #aueditable table.sep-framed > tr > :last-child { padding-right: 0.7em !important; }
+        #aueditable table.sep-framed > * > tr:first-child > *, #aueditable table.sep-framed > tr:first-child > * { padding-top: 0.35em !important; }
+        #aueditable table.sep-framed > * > tr:last-child > *, #aueditable table.sep-framed > tr:last-child > * { padding-bottom: 0.35em !important; }
         blockquote { margin: 1.4em 0 !important; padding: 0 0 0 1.25em !important; background: none !important; border: none !important; border-left: 2px solid var(--border-section) !important; border-radius: 0 !important; color: var(--text-secondary) !important; font-style: normal; font-size: 0.96em; }
 
-        .sep-cite { color: var(--link) !important; cursor: pointer; text-decoration: underline !important; text-decoration-style: dotted !important; text-decoration-color: color-mix(in srgb, var(--link) 55%, transparent) !important; text-underline-offset: 3px; text-decoration-thickness: 1px; }
-        .sep-cite:hover { text-decoration-style: solid !important; text-decoration-color: currentColor !important; }
+        /* Named anchors (SEP's "<a name>" targets, e.g. on bibliography entries) aren't links. */
+        #aueditable a:not([href]), #sep-tip-text a:not([href]) { color: inherit !important; text-decoration: none !important; cursor: inherit; }
+        #aueditable .sep-inpage-toc { display: none !important; }
+        .sep-cite, a.sep-biblink { color: var(--link) !important; cursor: pointer; text-decoration: underline !important; text-decoration-style: dotted !important; text-decoration-color: color-mix(in srgb, var(--link) 55%, transparent) !important; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+        .sep-cite:hover, a.sep-biblink:hover { text-decoration-style: solid !important; text-decoration-color: currentColor !important; }
 
-        #sep-tip { position: absolute; max-width: min(480px, calc(100vw - 24px)); padding: 14px 18px; background: var(--bg-tooltip); color: var(--text); border-radius: 12px; font-family: var(--ui); font-size: 14px; line-height: 1.6; z-index: 9400; box-shadow: var(--shadow); border: 1px solid var(--border); opacity: 0; visibility: hidden; pointer-events: none; text-align: left; }
+        #sep-tip { position: absolute; box-sizing: border-box; max-width: min(516px, calc(100vw - 24px)); padding: 14px 18px; background: var(--bg-tooltip); color: var(--text); border-radius: 12px; font-family: var(--ui); font-size: 14px; line-height: 1.6; z-index: 9400; box-shadow: var(--shadow); border: 1px solid var(--border); opacity: 0; visibility: hidden; pointer-events: none; text-align: left; }
         #sep-tip.show { opacity: 1; visibility: visible; pointer-events: auto; }
         #sep-tip-label { font-weight: 500; font-size: 12px; color: var(--text-muted); margin-bottom: 5px; }
         #sep-tip-text { color: var(--text-secondary); max-height: 400px; overflow-y: auto; }
@@ -1590,13 +1788,22 @@
            cell it spreads into wide gaps. Cells without SEP padding classes get some breathing
            room between columns (zero-specificity, so SEP's own cellpad-* classes still win). */
         #aueditable table { text-align: left; hyphens: manual; -webkit-hyphens: manual; }
-        :where(#aueditable) :where(td, th) { padding: 0.3em 1.1em 0.3em 0; vertical-align: top; }
-        :where(#aueditable) :where(td, th):last-child { padding-right: 0; }
+        :where(#aueditable) :where(table:not([cellpadding])) :where(td, th) { padding: 0.3em 1.1em 0.3em 0; vertical-align: top; }
+        :where(#aueditable) :where(table:not([cellpadding])) :where(td, th):last-child { padding-right: 0; }
+        /* (a grid, where every cell has its own border, gets even room on all sides instead) */
+        :where(#aueditable) :where(table[border]:not([border="0"]):not([cellpadding])) :where(td, th) { padding: 0.3em 0.6em; }
         #aueditable .bgltgray { background-color: color-mix(in srgb, var(--text) 10%, transparent) !important; }
         #aueditable .bggray { background-color: color-mix(in srgb, var(--text) 22%, transparent) !important; }
         #aueditable table.striped tbody tr:nth-child(odd) { background-color: color-mix(in srgb, var(--text) 6%, transparent) !important; }
         #aueditable span.note { color: var(--text-muted) !important; }
-        @media print { :root { --sep-rule: #222; } }
+        @media print {
+            :root { --sep-rule: #222; }
+            /* (old border="1" tables print as a double-ruled grid; one thin rule per edge instead) */
+            #aueditable table { border-collapse: collapse !important; border-spacing: 0 !important; }
+            /* (hairlines, lighter inside than around, in keeping with the rest of the page) */
+            #aueditable table[border]:not([border="0"]) { border: 0.5pt solid #777 !important; }
+            #aueditable table[border]:not([border="0"]) :is(td, th) { border: 0.35pt solid #a6a6a6 !important; }
+        }
 
         /* Keyboard shortcuts card (press ?) */
         #sep-keys-backdrop { position: fixed; inset: 0; z-index: 100004; background: rgba(0,0,0,0.25); display: none; }
@@ -1728,6 +1935,37 @@
             #sep-panel { left: 12px !important; right: 12px; width: auto; }
             #sep-cite { left: 12px !important; right: 12px; width: auto; }
             #sep-back-top.show { display: flex; }
+        }
+        /* On phones, the Appearance panel, Cite this entry and the cards for citations, notes
+           and links open as a box in the middle of the screen over the dimmed page, rather than
+           hanging from a button or a word, where they'd be squeezed against the screen's edge
+           or cover the very lines being read. A tap on the page closes them. */
+        @media screen and (max-width: 600px) and (pointer: coarse) {
+            #sep-panel, #sep-cite, #sep-tip {
+                position: fixed !important; top: 50% !important; left: 50% !important; right: auto !important; bottom: auto !important;
+                transform: translate(-50%, -50%) !important;
+                width: calc(100vw - 32px) !important; max-width: 440px !important; max-height: 76vh !important; overflow-y: auto !important;
+                border-radius: 16px !important; z-index: 10001 !important;
+                box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18) !important;
+            }
+            /* (the page behind is covered by a dimmed layer, so nothing on it can be tapped while
+               a box is open; a tap on that layer closes the box) */
+            :root.sep-modal-open #sep-scrim { display: block; }
+            #sep-tip { max-height: 64vh !important; padding: 16px 18px !important; font-size: 15px; }
+            /* (the Appearance panel fits on the screen whole: Width and Notes in the margin don't
+               apply on a phone, and there's no keyboard for Shortcuts) */
+            #sep-panel { max-height: 92vh !important; padding: 12px 14px 14px !important; }
+            #sep-panel, #sep-cite, #sep-tip { overscroll-behavior: contain; }
+            #sep-panel :is(.sep-group-width, .sep-group-notes), #sep-panel #sep-keys-btn { display: none !important; }
+            /* (nor a "/" key hint in the search field: phones have no such key to press) */
+            #search .sep-kbd { display: none !important; }
+            #sep-panel .sep-group { padding-top: 9px; }
+            #sep-panel .sep-group-label { margin-bottom: 5px; }
+            #sep-panel .sep-seg.sep-fonts button { padding: 11px 10px; }
+            #sep-panel .sep-check { margin-top: 6px !important; }
+            #sep-tip.sep-tip-wide { max-width: 440px !important; }
+            :root.sep-modal-open { overflow: hidden; }
+            :root.sep-modal-open #sep-back-top { display: none !important; }
             #sep-header h1 { font-size: 1.8em !important; }
         }
 
@@ -1742,6 +1980,9 @@
                 --link: #000; --border: #bbb; --border-section: #777;
             }
             html, body { background: #fff !important; }
+            /* (no browser margin around the page body: the text block's edges are the page's
+               margins, flush with the running heads above it) */
+            html, body, #container, #content, #article { margin-left: 0 !important; margin-right: 0 !important; padding-left: 0 !important; padding-right: 0 !important; }
             #header-wrapper, #footer, #sep-side, #sep-panel, #sep-margin, #sep-backdrop, #sep-back-top,
             #sep-progress, #sep-tip, #sep-cite, #sep-sticky, #sep-search-backdrop, .sep-tools, .sep-menu, .sep-rule,
             #academic-tools, #other-internet-resources, #related-entries, .sep-note-back { display: none !important; }
@@ -1751,6 +1992,7 @@
             #aueditable {
                 font-family: var(--print-font) !important;
                 font-size: var(--print-size) !important; line-height: var(--print-lh) !important; color: #000 !important;
+                font-weight: 400;
                 font-kerning: normal; font-variant-ligatures: common-ligatures;
                 font-variant-numeric: oldstyle-nums proportional-nums; font-optical-sizing: auto;
             }
@@ -1758,6 +2000,10 @@
             .sep-note-item, .sep-note-num, #bibliography li, #aueditable blockquote, #article-copyright, sup a { font-family: var(--print-font) !important; }
             #preamble, #main-text, #sep-notes, #bibliography {
                 text-align: justify; hyphens: auto; -webkit-hyphens: auto; hyphenate-limit-chars: 6 3 2;
+                /* (a hair's breadth of room on the right: an italic letter ending a justified line,
+                   the f of "of", leans past the line's end, and the printed page cuts off whatever
+                   crosses into its margin) */
+                padding-right: 0.15em !important;
             }
 
             /* Paragraphs: indents, no gaps */
@@ -1777,17 +2023,18 @@
                step larger than the text; subsection heads italic. The number hangs in its own
                slot, so a title that wraps lines up under its first word, not under the number. */
             #aueditable h2 {
-                font-size: 1.2em !important; font-weight: 600 !important;
+                font-size: 1.1em !important; font-weight: 600 !important;
                 font-variant-caps: normal; letter-spacing: 0 !important; text-wrap: balance;
-                line-height: 1.25 !important; margin: 1.9em 0 0.65em !important; border: none !important;
-                padding: 0 0 0 1.75em !important; text-indent: -1.75em;
+                line-height: 1.25 !important; margin: 1.8em 0 0.6em !important; border: none !important;
+                padding: 0 !important; text-indent: 0;
             }
             #aueditable h3 {
-                font-size: 1.06em !important; font-weight: 400 !important; font-style: italic; letter-spacing: 0 !important; text-wrap: balance;
-                line-height: 1.3 !important; margin: 1.5em 0 0.5em !important; padding: 0 0 0 2.5em !important; text-indent: -2.5em;
+                font-size: 1em !important; font-weight: 400 !important; font-style: italic; letter-spacing: 0 !important; text-wrap: balance;
+                line-height: 1.3 !important; margin: 1.5em 0 0.5em !important; padding: 0 !important; text-indent: 0;
             }
-            #aueditable h2 .sep-hnum { display: inline-block; min-width: 1.75em; text-indent: 0; }
-            #aueditable h3 .sep-hnum { display: inline-block; min-width: 2.5em; text-indent: 0; }
+            /* (the number sits before the title with an ordinary word space and a little more,
+               as in a printed paper, not in a wide slot of its own) */
+            #aueditable :is(h2, h3) .sep-hnum { display: inline; min-width: 0; margin-right: 0.45em; }
             #aueditable h2:not(:has(.sep-hnum)), #aueditable h3:not(:has(.sep-hnum)) { padding-left: 0 !important; text-indent: 0; }
             #aueditable h4 { font-size: 1em !important; font-weight: 400 !important; font-style: italic; letter-spacing: 0 !important; margin: 1em 0 0.3em !important; }
 
@@ -1830,9 +2077,25 @@
             .sep-note-item { display: flex; gap: 0.5em; font-size: 0.84em !important; line-height: 1.36 !important; padding: 0.15em 0 !important; color: #000 !important; }
             .sep-note-num { flex: 0 0 1.5em; font-size: 1em; font-weight: 400; text-align: right; padding: 0; }
             #bibliography li { font-size: 0.84em !important; line-height: 1.36 !important; padding: 0.15em 0 0.15em 1.5em !important; text-indent: -1.5em; color: #000 !important; }
+            /* (references are set ragged-right, as journals set them: justified, a long URL or
+               title stretched the spaces of its line wide open) */
+            #bibliography, #bibliography li { text-align: left !important; hyphens: manual !important; -webkit-hyphens: manual !important; }
+            /* (a paragraph that carries on the sentence before a displayed formula or quotation,
+               "where X is…", "and", is not a new paragraph and gets no indent) */
+            #aueditable p.sep-cont { text-indent: 0 !important; }
+            /* (a stated definition or theorem starts flush, with a little room above, rather than
+               with a paragraph indent that set its bold label further in than the lines under it;
+               the list that may follow it hangs from the same edge) */
+            #aueditable p.sep-statement { text-indent: 0 !important; margin-top: 0.6em !important; }
+            #aueditable p.sep-statement + :is(ol, ul) { margin-top: 0.35em !important; margin-bottom: 0.6em !important; }
             #bibliography li em, #bibliography li i { color: #000 !important; }
             #bibliography a[href*="doi"] { font-family: var(--print-font) !important; font-size: 1em !important; color: #000 !important; }
-            #article-copyright { font-size: 0.7em !important; margin-top: 2.6em !important; padding-top: 0.5em !important; border-top: 0.3pt solid #666 !important; color: #333 !important; }
+            /* The copyright notice prints as journals print theirs: one small line at the end,
+               "© 2021 Franz Dietrich and Kai Spiekermann", without the rule, the centring or the
+               authors' (scrambled) e-mail addresses. */
+            #article-copyright:has(.sep-print-copyright) > :not(.sep-print-copyright) { display: none !important; }
+            #article-copyright { margin-top: 2.2em !important; padding: 0 !important; border: none !important; text-align: left !important; }
+            #article-copyright .sep-print-copyright { display: block !important; font-size: 0.78em !important; color: #333 !important; text-indent: 0 !important; }
         }
     `;
 
@@ -1870,9 +2133,9 @@
         });
         panel.querySelectorAll('input[type="range"]').forEach(inp => {
             const key = inp.dataset.key;
-            inp.value = settings[key];
+            inp.value = key === 'size' ? effectiveSize() : settings[key];
             const out = panel.querySelector(`output[data-for="${key}"]`);
-            if (out) out.textContent = key === 'size' ? settings.size + 'px' : Number(settings.lh).toFixed(2);
+            if (out) out.textContent = key === 'size' ? effectiveSize() + 'px' : Number(settings.lh).toFixed(2);
         });
         const hy = panel.querySelector('#sep-hyph');
         if (hy) hy.checked = settings.hyphens === 'on';
@@ -1881,6 +2144,33 @@
         const sw = panel.querySelector('.sep-swatch-name');
         if (sw) sw.textContent = THEMES[resolvedTheme()].label;
     }
+
+    // SEP's pages load a Google Fonts stylesheet in their head. Better SEP doesn't use it, and
+    // where Google is slow or blocked it holds up everything after it, the maths renderer
+    // included, for as long as the request hangs (ten seconds or more). It's removed as soon as
+    // it appears, before it can block anything.
+    // (Only nodes just added are looked at, and watching stops once the <body> begins: the
+    // stylesheet is always in the head.)
+    whenRoot(() => {
+        // (Two more of SEP's stylesheets only ever served Internet Explorer; dropping them saves two
+        // requests to SEP's server, which, far from California, can take a second each.)
+        const isGF = n => n.nodeType === 1 && n.tagName === 'LINK' && /fonts\.googleapis\.com|\/css\/(?:ie|font-awesome-ie7(?:\.min)?)\.css/.test(n.getAttribute('href') || '');
+        document.querySelectorAll('link[href*="fonts.googleapis.com"], link[href$="/ie.css"], link[href*="font-awesome-ie7"]').forEach(l => l.remove());
+        const mo = new MutationObserver(records => {
+            for (const r of records) for (const n of r.addedNodes) {
+                if (isGF(n)) n.remove();
+                else if (n.nodeType === 1 && n.tagName === 'BODY') mo.disconnect();
+            }
+        });
+        mo.observe(document.documentElement, { childList: true, subtree: true });
+        document.addEventListener('DOMContentLoaded', () => mo.disconnect(), { once: true });
+    });
+
+    // An entry's notes live on a separate page (notes.html). Its download starts right away,
+    // while the entry itself is still arriving, rather than once the entry is in.
+    const earlyNotes = IS_ENTRY && /^\/entries\/[^/]+\/(?:index\.html?)?$/i.test(location.pathname)
+        ? fetch(location.origin + location.pathname.replace(/index\.html?$/i, '') + 'notes.html').catch(() => null)
+        : null;
 
     // Apply settings before the page paints, so there is no flash.
     whenRoot(() => {
@@ -1903,11 +2193,27 @@
 
     /* ---------- Entry title block (built as early as possible) ---------- */
 
+    // The one-line notice that stands in for SEP's copyright block in print.
+    // (the names are the authors as read for the title block, linked or not)
+    function buildPrintCopyright(authors) {
+        const box = document.getElementById('article-copyright');
+        if (!box || box.querySelector('.sep-print-copyright')) return;
+        const year = ((box.textContent.match(/Copyright\s*©\s*(\d{4})/) || [])[1]) || '';
+        const names = (authors || []).map(a => a.name.replace(/\s+/g, ' ').trim()).filter(Boolean);
+        if (!names.length) return;
+        const list = names.length < 3 ? names.join(' and ') : names.slice(0, -1).join(', ') + ', and ' + names[names.length - 1];
+        const line = document.createElement('p');
+        line.className = 'sep-print-copyright';
+        line.style.display = 'none';
+        line.textContent = `Copyright © ${year ? year + ' ' : ''}${list}`;
+        box.appendChild(line);
+    }
+
     function extractAuthors() {
         const copyright = document.getElementById('article-copyright');
         if (!copyright) return [];
         const authors = [];
-        const lines = copyright.innerHTML.split(/<br\s*\/?>/gi);
+        const lines = copyright.innerHTML.replace(/<p class="sep-print-copyright"[\s\S]*?<\/p>/g, '').split(/<br\s*\/?>/gi);
         for (const line of lines) {
             if (line.includes('Copyright') || line.trim() === '') continue;
             const temp = document.createElement('div');
@@ -2007,6 +2313,9 @@
         if (!document.getElementById('article-copyright')) return; // not arrived yet
         span.dataset.filled = '1';
         const authors = extractAuthors();
+        // (the print line is added only after the authors are read from the notice, so it
+        // can't be mistaken for part of it)
+        buildPrintCopyright(authors);
         if (!authors.length) { span.remove(); return; }
         authors.forEach((author, i) => {
             const el = document.createElement(author.url ? 'a' : 'span');
@@ -2219,7 +2528,12 @@
         function noteHtml(num, prefix = '', suffix = '') {
             const paras = notesParas[num] || [];
             if (paras.length <= 1) return prefix + (paras[0] || '') + suffix;
-            return paras.map((h, i) => `<p>${i === 0 ? prefix : ''}${h}${i === paras.length - 1 ? suffix : ''}</p>`).join('');
+            // (a list or other block inside a note is kept as it is, not wrapped as a paragraph)
+            const isBlock = h => /^\s*<(ul|ol|dl|blockquote|table|div|pre|center)\b/i.test(h);
+            return paras.map((h, i) => {
+                const inner = `${i === 0 ? prefix : ''}${h}${i === paras.length - 1 && !isBlock(h) ? suffix : ''}`;
+                return isBlock(h) ? inner + (i === paras.length - 1 ? `<p>${suffix}</p>` : '') : `<p>${inner}</p>`;
+            }).join('');
         }
 
         async function fetchNotes() {
@@ -2227,11 +2541,34 @@
                 let basePath = window.location.pathname;
                 if (/\.html?$/i.test(basePath)) basePath = basePath.replace(/[^/]*$/, '');
                 else if (!basePath.endsWith('/')) basePath += '/';
-                const res = await fetch(basePath + 'notes.html');
+                // (a full address: Firefox resolves a bare path in an extension's script differently;
+                // on an entry's main page the request was already made at the start)
+                const res = (earlyNotes && await earlyNotes) || await fetch(location.origin + basePath + 'notes.html');
                 if (!res.ok) return false;
 
                 const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
-                const noteDivs = doc.querySelectorAll('div[id^="note-"]');
+                let noteDivs = [...doc.querySelectorAll('div[id^="note-"]')];
+                // Older entries (Bayes' Theorem, say) write their notes page differently: no box
+                // per note, just paragraphs, each opening with a numbered anchor ("<a name="1">1.</a>"),
+                // a note running on until the next numbered anchor. Those are gathered into the
+                // same shape as the newer notes.
+                if (!noteDivs.length) {
+                    const root = doc.getElementById('aueditable') || doc.body;
+                    const starts = [...root.querySelectorAll('a[name]')].filter(a => /^\d+$/.test(a.getAttribute('name')) && a.closest('p, dd, li, div'));
+                    const startBlocks = new Set(starts.map(a => { let b = a.closest('p, dd, li, div'); while (b.parentElement && b.parentElement !== root && !b.parentElement.matches('div#aueditable')) b = b.parentElement; return b; }));
+                    noteDivs = starts.map(a => {
+                        let b = a.closest('p, dd, li, div');
+                        while (b.parentElement && b.parentElement !== root) b = b.parentElement;
+                        const box = doc.createElement('div');
+                        box.id = 'note-' + a.getAttribute('name');
+                        for (let n = b; n; n = n.nextElementSibling) {
+                            if (n !== b && (startBlocks.has(n) || /^(H[1-6]|HR)$/.test(n.tagName))) break;
+                            if (/back to text/i.test(n.textContent) && n.textContent.trim().length < 40) break;
+                            box.appendChild(n.cloneNode(true));
+                        }
+                        return box;
+                    });
+                }
                 if (!noteDivs.length) return false;
 
                 const section = document.createElement('div');
@@ -2244,10 +2581,12 @@
                 let items = '';
                 noteDivs.forEach(div => {
                     const num = div.id.replace('note-', '');
-                    // Every paragraph of the note, not only the first.
-                    const paras = [...div.querySelectorAll('p')].map(p => p.innerHTML);
+                    // Every paragraph of the note, not only the first (and any list or other block in it).
+                    const paras = [...div.children].some(c => !/^(P)$/.test(c.tagName) && /^(UL|OL|DL|BLOCKQUOTE|TABLE|PRE|CENTER)$/.test(c.tagName))
+                        ? [...div.children].map(c => c.tagName === 'P' ? c.innerHTML : c.outerHTML).filter(h => h.trim())
+                        : [...div.querySelectorAll('p')].map(p => p.innerHTML);
                     if (!paras.length) return;
-                    paras[0] = paras[0].replace(/^\s*<a[^>]*>\d+\.<\/a>\s*/, '');
+                    paras[0] = paras[0].replace(/^\s*<a[^>]*>\s*\d+\.?\s*<\/a>\s*\.?\s*/, '');
                     notesParas[num] = paras;
                     notesData[num] = noteHtml(num);
                     const back = `<a href="#ref-${escapeHtml(num)}" class="sep-note-back" aria-label="Back to text">↩</a>`;
@@ -2260,8 +2599,13 @@
                 if (bib) bib.parentNode.insertBefore(section, bib);
 
                 document.querySelectorAll('a[href*="notes.html#"]').forEach(a => {
-                    const m = a.href.match(/#(note-\d+)/);
-                    if (m) a.href = '#' + m[1];
+                    // ("notes.html#note-3" on newer entries, "notes.html#3" on older ones)
+                    const m = a.href.match(/#note-?(\d+)$/) || a.href.match(/#(\d+)$/);
+                    if (!m) return;
+                    a.href = '#note-' + m[1];
+                    // (older entries name the place in the text "note-3" rather than giving it the
+                    // "ref-3" the ↩ back-links look for)
+                    if (a.closest('sup') && !document.getElementById('ref-' + m[1])) a.id = 'ref-' + m[1];
                 });
                 return true;
             } catch (e) { return false; }
@@ -2559,7 +2903,7 @@
             // write when the value actually changes.
             let last = null;
             const update = () => {
-                const cs = getComputedStyle(header);
+                const cs = window.getComputedStyle(header);
                 const off = Math.round(header.offsetHeight + parseFloat(cs.marginTop || 0) + parseFloat(cs.marginBottom || 0));
                 if (off === last) return;
                 last = off;
@@ -2592,6 +2936,109 @@
 
         /* ---------- Search: entry suggestions, keyboard, floating mode ---------- */
 
+        // "Search tips" opens over the page instead of leaving it: the reader is in the middle
+        // of a search (or of an entry) and only needs a glance. The tips are SEP's own, read
+        // from its search page once per visit. ⌘/Ctrl-click still opens that page in a new tab.
+        let tipsBox = null, tipsHtml = null, tipsReturn = null, tipsFloat = false;
+        function closeSearchTips() {
+            if (!tipsBox || !tipsBox.classList.contains('show')) return;
+            tipsBox.classList.remove('show');
+            document.documentElement.classList.remove('sep-tips-open');
+            // Back to the search field it was opened from, caret at the end of the query,
+            // so the search carries on where it was.
+            const field = tipsReturn;
+            tipsReturn = null;
+            if (field && field.isConnected) {
+                // (if the search was floating over the page, it floats again, rather than the
+                // page jumping back up to the field in the header)
+                if (tipsFloat) document.documentElement.classList.add('sep-search-float');
+                field.focus({ preventScroll: true });
+                const n = field.value.length;
+                try { field.setSelectionRange(n, n); } catch (e) {}
+                field.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+        }
+        function openSearchTips() {
+            const url = location.origin + '/search/searcher.py';
+            if (!tipsBox) {
+                tipsBox = document.createElement('div');
+                tipsBox.id = 'sep-tips';
+                tipsBox.innerHTML = '<div class="sep-tips-card" role="dialog" aria-modal="true" aria-labelledby="sep-tips-title" tabindex="-1">' +
+                    '<div class="sep-tips-head"><h2 id="sep-tips-title">Search tips</h2>' +
+                    '<button type="button" class="sep-tips-close" aria-label="Close">' + ICONS.close + '</button></div>' +
+                    '<div class="sep-tips-body"><p class="sep-tips-wait">Loading…</p></div></div>';
+                document.body.appendChild(tipsBox);
+                tipsBox.addEventListener('click', e => { if (e.target === tipsBox || e.target.closest('.sep-tips-close')) closeSearchTips(); });
+                document.addEventListener('keydown', e => {
+                    if (e.key === 'Escape' && tipsBox.classList.contains('show')) { e.stopPropagation(); e.preventDefault(); closeSearchTips(); }
+                }, true);
+            }
+            tipsBox.classList.add('show');
+            document.documentElement.classList.add('sep-tips-open');
+            const body = tipsBox.querySelector('.sep-tips-body');
+            (tipsHtml || (tipsHtml = fetch(url).then(r => r.ok ? r.text() : Promise.reject()).then(html => {
+                const box = new DOMParser().parseFromString(html, 'text/html').querySelector('.search_results');
+                if (!box) throw new Error('no tips');
+                box.querySelectorAll('script, form, input, button').forEach(x => x.remove());
+                return box.innerHTML;
+            }))).then(html => { body.innerHTML = html; body.scrollTop = 0; }, () => {
+                tipsHtml = null;
+                body.innerHTML = `<p>The tips couldn’t be loaded. <a href="${url}" target="_blank" rel="noopener">Open them on SEP’s search page</a>.</p>`;
+            });
+            // (focus goes to the panel itself, not its close button, which would otherwise light up
+            // with a focus ring as if it had been tabbed to)
+            tipsBox.querySelector('.sep-tips-card').focus({ preventScroll: true });
+        }
+        document.addEventListener('click', e => {
+            const t = e.target.closest && e.target.closest('a.sep-sg-tips');
+            if (!t || e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
+            e.preventDefault();
+            // (the field the tips were opened from, to return to when they close)
+            const wrap = t.closest('#search, form, [role="search"]') || document;
+            const active = document.activeElement;
+            tipsReturn = (active && active.matches && active.matches('input') ? active : null) || wrap.querySelector('input[type="search"], input[type="text"]');
+            tipsFloat = document.documentElement.classList.contains('sep-search-float');
+            if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+            openSearchTips();
+        }, true);
+
+        // A passage of HTML with TeX formulas in it → the same with each formula as readable text.
+        // Works on text between tags only, so search highlights (<b>) inside formulas survive.
+        const TEX_SYMBOLS = {
+            alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', epsilon: 'ε', varepsilon: 'ε', zeta: 'ζ', eta: 'η', theta: 'θ', vartheta: 'ϑ',
+            iota: 'ι', kappa: 'κ', lambda: 'λ', mu: 'μ', nu: 'ν', xi: 'ξ', pi: 'π', rho: 'ρ', varrho: 'ϱ', sigma: 'σ', tau: 'τ', upsilon: 'υ',
+            phi: 'φ', varphi: 'φ', chi: 'χ', psi: 'ψ', omega: 'ω', Gamma: 'Γ', Delta: 'Δ', Theta: 'Θ', Lambda: 'Λ', Xi: 'Ξ', Pi: 'Π',
+            Sigma: 'Σ', Upsilon: 'Υ', Phi: 'Φ', Psi: 'Ψ', Omega: 'Ω',
+            to: '→', rightarrow: '→', leftarrow: '←', leftrightarrow: '↔', Rightarrow: '⇒', Leftarrow: '⇐', Leftrightarrow: '⇔',
+            supset: '⊃', subset: '⊂', subseteq: '⊆', supseteq: '⊇', in: '∈', notin: '∉', ni: '∋', cup: '∪', cap: '∩', setminus: '∖',
+            neg: '¬', lnot: '¬', land: '∧', wedge: '∧', lor: '∨', vee: '∨', forall: '∀', exists: '∃', top: '⊤', bot: '⊥',
+            vdash: '⊢', dashv: '⊣', models: '⊨', equiv: '≡', approx: '≈', sim: '~', simeq: '≃', cong: '≅', ne: '≠', neq: '≠',
+            le: '≤', leq: '≤', ge: '≥', geq: '≥', ll: '≪', gg: '≫', times: '×', cdot: '·', circ: '∘', pm: '±', mp: '∓', div: '÷',
+            infty: '∞', emptyset: '∅', varnothing: '∅', partial: '∂', nabla: '∇', ldots: '…', dots: '…', cdots: '⋯',
+            Box: '□', Diamond: '◇', square: '□', mid: '|', langle: '⟨', rangle: '⟩', lbrace: '{', rbrace: '}', aleph: 'ℵ',
+            prime: '′', sum: 'Σ', prod: 'Π', int: '∫', sqrt: '√', oplus: '⊕', otimes: '⊗', star: '⋆', ast: '∗',
+            quad: ' ', qquad: ' ', gt: '>', lt: '<'
+        };
+        function texToReadable(html) {
+            const conv = tex => {
+                // only the text between tags is rewritten
+                return tex.split(/(<[^>]+>)/).map(part => part.startsWith('<') ? part : part
+                    .replace(/\\\{/g, '\uE000').replace(/\\\}/g, '\uE001')   // (literal braces, kept)
+                    .replace(/\\(?:mathbf|mathit|mathrm|mathsf|mathcal|mathbb|mathfrak|textrm|textit|textbf|text|operatorname|boldsymbol)\s*\{([^{}]*)\}/g, '$1')
+                    .replace(/\\frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g, '$1/$2')
+                    .replace(/\\([A-Za-z]+)/g, (m, name) => TEX_SYMBOLS[name] !== undefined ? TEX_SYMBOLS[name] : '')
+                    .replace(/\\([{}%&$#_ ,;:!|])/g, (m, c) => /[,;:! ]/.test(c) ? ' ' : c)
+                    .replace(/_\{([^{}]*)\}/g, '<sub>$1</sub>').replace(/\^\{([^{}]*)\}/g, '<sup>$1</sup>')
+                    .replace(/_([A-Za-z0-9])/g, '<sub>$1</sub>').replace(/\^([A-Za-z0-9*′])/g, '<sup>$1</sup>')
+                    .replace(/[{}]/g, '').replace(/\uE000/g, '{').replace(/\uE001/g, '}')
+                    .replace(/([¬~∀∃]) +/g, '$1')).join('');
+            };
+            return html
+                .replace(/\\\(([\s\S]*?)(?:\\\)|$)/g, (m, tex) => `<span class="sep-tex">${conv(tex)}</span>`)
+                .replace(/\\\[([\s\S]*?)(?:\\\]|$)/g, (m, tex) => `<span class="sep-tex">${conv(tex)}</span>`)
+                .replace(/\\[)\]]/g, '');   // the closing half of a formula whose opening was cut off
+        }
+
         function initSearch() {
             const wrap = document.getElementById('search');
             const form = document.getElementById('search-form');
@@ -2599,7 +3046,12 @@
             if (!wrap || !form || !input) return;
             const root = document.documentElement;
 
-            input.placeholder = form.querySelector('input[name="archive"]') ? 'Search the archives' : 'Search the encyclopedia';
+            // (on a narrow screen the long wording gets cut off mid-word, so it's just "Search")
+            const setPlaceholder = () => {
+                input.placeholder = narrowQuery.matches ? 'Search' : form.querySelector('input[name="archive"]') ? 'Search the archives' : 'Search the encyclopedia';
+            };
+            setPlaceholder();
+            narrowQuery.addEventListener && narrowQuery.addEventListener('change', setPlaceholder);
             wrap.classList.toggle('sep-has-value', !!input.value);
             const sbtn = wrap.querySelector('.search-btn');
             if (sbtn && !sbtn.querySelector('.sep-ico')) sbtn.innerHTML = ICONS.search;
@@ -2885,7 +3337,8 @@
             const title = document.createElement('span');
             title.className = 'sep-sticky-title';
             const h = document.querySelector('#sep-header h1') || document.querySelector('#aueditable > h1');
-            title.textContent = h ? h.textContent.trim() : document.title;
+            // (a supplement has no h1: its page title, without the encyclopedia's name, does)
+            title.textContent = h ? h.textContent.trim() : document.title.replace(/\s*\(Stanford Encyclopedia of Philosophy\)\s*$/i, '').trim();
             title.title = 'Back to top';
             title.addEventListener('click', () => goTop());
             const findBtn = document.createElement('button');
@@ -2991,9 +3444,9 @@
             collect();
             onLayoutChange(() => { tops = null; });
             onScroll(update);
-            refreshActive = () => { collect(); current = null; requestAnimationFrame(() => update(window.scrollY)); };
+            refreshActive = () => { collect(); current = null; window.requestAnimationFrame(() => update(window.scrollY)); };
             // First highlight on the next frame, after the browser has laid the page out.
-            requestAnimationFrame(() => update(window.scrollY));
+            window.requestAnimationFrame(() => update(window.scrollY));
         }
 
         /* ---------- Appearance panel ---------- */
@@ -3012,7 +3465,7 @@
             panel.setAttribute('aria-label', 'Appearance');
 
             // Each preview at its reading scale, so the names look the same size.
-            const fontOptions = Object.entries(FONTS).map(([k, f]) => [k, f.label,
+            const fontOptions = Object.entries(FONTS).filter(([k, f]) => !f.printOnly).map(([k, f]) => [k, f.label,
                 `font-family:${previewFamily(k)}, ${f.stack.replace(/"/g, "'")}; font-size:${(13.5 * (f.scale || 1)).toFixed(1)}px`]);
             const swatches = Object.entries(THEMES).map(([k, t]) => [k, '', `background:${t.bg}`, t.label]);
 
@@ -3044,7 +3497,7 @@
                         <input type="range" min="1.4" max="2.2" step="0.05" data-key="lh" aria-label="Line spacing">
                     </div>
                 </div>
-                <div class="sep-group" data-entry>
+                <div class="sep-group sep-group-width" data-entry>
                     <div class="sep-group-label">Width</div>
                     ${seg('width', [['narrow', 'Narrow'], ['standard', 'Standard'], ['wide', 'Wide']])}
                 </div>
@@ -3053,7 +3506,7 @@
                     ${seg('align', [['justify', 'Justified'], ['left', 'Left']])}
                     <label class="sep-check"><input type="checkbox" id="sep-hyph"> Hyphenate words</label>
                 </div>
-                <div class="sep-group" data-entry>
+                <div class="sep-group sep-group-notes" data-entry>
                     <div class="sep-group-label">Notes</div>
                     ${seg('notes', [['end', 'On hover'], ['margin', 'In margin']])}
                 </div>
@@ -3096,6 +3549,7 @@
                 }
                 Object.assign(settings, DEFAULTS);
                 settings.alignChosen = false;
+                settings.sizeChosen = false;
                 saveSettings();
                 applySettings();
             });
@@ -3200,7 +3654,7 @@
                 if (!document.documentElement.classList.contains('sep-margin-on')) return;
                 if (!measured) {
                     // Clip notes taller than about eight lines.
-                    const limit = parseFloat(getComputedStyle(margin).fontSize) * 1.55 * 8;
+                    const limit = parseFloat(window.getComputedStyle(margin).fontSize) * 1.55 * 8;
                     items.forEach(({ note }) => {
                         if (note.querySelector('.sep-mnote-body').scrollHeight > limit + 4) note.classList.add('clampable', 'clamped');
                     });
@@ -3221,7 +3675,7 @@
             scheduleMarginLayout = () => {
                 if (pending) return;
                 pending = true;
-                requestAnimationFrame(() => { pending = false; layout(); });
+                window.requestAnimationFrame(() => { pending = false; layout(); });
             };
 
             if (window.ResizeObserver) {
@@ -3251,10 +3705,12 @@
             // "1960, Word and Object". Those are filed under the person the entry is about.
             // DOIs written as plain text ("doi:10.1016/…") become links to the work.
             const bibEl = document.getElementById('bibliography');
-            if (bibEl) {
-                const w = document.createTreeWalker(bibEl, NodeFilter.SHOW_TEXT, {
-                    acceptNode: n => /10\.\d{4,9}\//.test(n.data) && !n.parentElement.closest('a') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT
-                });
+            // (a nicety: if it fails for any reason, the bibliography is still indexed below)
+            if (bibEl) try {
+                // (The filter is passed as a plain function: Firefox won't let the page read a
+                // method off an object made by an extension's script, and would throw here.)
+                const w = document.createTreeWalker(bibEl, NodeFilter.SHOW_TEXT,
+                    n => /10\.\d{4,9}\//.test(n.data) && !n.parentElement.closest('a') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT);
                 const hits = [];
                 while (w.nextNode()) hits.push(w.currentNode);
                 hits.forEach(n => {
@@ -3270,7 +3726,7 @@
                     frag.append(n.data.slice(pos));
                     n.replaceWith(frag);
                 });
-            }
+            } catch (e) {}
             const h1 = document.querySelector('#aueditable > h1, #aueditable h1');
             const subjectWords = h1 ? (h1.textContent.match(/[A-ZÀ-ÖØ-Þ][\wÀ-ÖØ-öø-ÿ'’-]+/g) || []) : [];
             const subject = subjectWords.length ? subjectWords[subjectWords.length - 1] : '';
@@ -3408,7 +3864,7 @@
             const seen = new Set();
             const unique = entries.filter(e => !seen.has(e.el.id) && seen.add(e.el.id));
             const link = document.createElement('a');
-            link.href = '#' + entries[0].el.id;
+            link.href = (borrowedBibURL && entries[0].el.closest('.sep-borrowed-bib') ? borrowedBibURL : '') + '#' + entries[0].el.id;
             link.className = 'sep-cite';
             link.textContent = linkText;
             citeData.set(link, unique.map(e => ({ author: e.authorFull, year: e.year, text: e.text })));
@@ -3451,17 +3907,16 @@
             selectors.forEach(sel => {
                 const container = document.querySelector(sel);
                 if (!container) return;
-                const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
+                const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT,
                     // Only text with a year in it can hold a citation; skip the rest at once.
                     // Text that still holds LaTeX source (\( … \), \[ … \], $$ … $$) is left alone:
                     // the page's math renderer works on those same pieces of text, and splitting
                     // them while it runs can leave formulas unrendered.
-                    acceptNode: n => {
+                    n => {
                         if (!/\d{4}|\bibid\b|§|\bsect(?:ion|\.)|\bsec\.|\d+\.\d+,?\s+(?:above|below)/i.test(n.data) || n.parentElement.closest('a, script, style, h1, h2, h3, h4, sup, .sep-cite, .MathJax, .MathJax_Display, mjx-container, .MathJax_Preview')) return NodeFilter.FILTER_REJECT;
                         if (/\\[([]|\$\$/.test(n.data)) { texSkipped++; return NodeFilter.FILTER_REJECT; }
                         return NodeFilter.FILTER_ACCEPT;
-                    }
-                });
+                    });
                 while (walker.nextNode()) nodes.push(walker.currentNode);
             });
             return new Promise(resolve => {
@@ -3473,7 +3928,7 @@
                         if (nodes[i].parentNode) linkNode(nodes[i]);
                         i++;
                     }
-                    if (i < nodes.length) (window.requestIdleCallback ? requestIdleCallback(slice, { timeout: 200 }) : setTimeout(slice, 0));
+                    if (i < nodes.length) (window.requestIdleCallback ? window.requestIdleCallback(slice, { timeout: 200 }) : setTimeout(slice, 0));
                     else {
                         // Text still waiting for the page's maths renderer was skipped. Once the
                         // formulas have been typeset, the citations around them are plain text
@@ -3708,7 +4163,7 @@
 
                         if (entries.length) {
                             // Year suffix, [orig. year], page ("1966: 12", "1966, 226", "1966, pp. 3–15"), chapter, ff.
-                            const extraMatch = after.match(/^([a-z])?(\/\d{2,4}[a-z]?)?(\s*\[(?:\d{4}[a-z]?(?:\s*[:,]\s*(?:(?:pp?|chs?|sects?|vols?)\.\s*|§§?\s*)?[\dixvlc]+(?:n\d*)?(?:\s*[-–]\s*[\dixvlc]+(?:n\d*)?)?)?|(?:pp?\.\s*)?[\dixvlc]{1,4}(?:n\d*)?(?:\s*[-–]\s*[\dixvlc]+)?)\])?((?::\s*(?:(?:chs?|chap|chapters?|pp?|sects?|vols?|nn?)\.?\s*|§§?\s*)?(?:\d+(?:\.\d+)*(?:n\d*|ff?\.?)?|[ixvlc]+(?![a-z]))|,\s*(?:pp?\.\s*)?\d{1,3}(?!\d)(?:n\d*)?|,\s*(?:[Pp]art|[Bb]ook|[Ll]ecture|[Ee]ssay|[Aa]ppendix|[Vv]ol\.|[Cc]hapter)\s+[A-Za-z0-9]+)(?:[-–]\d{1,4}(?:n\d*)?)?(?:,\s*(?:pp?\.\s*)?\d{1,3}(?!\d)(?:n\d*)?(?:[-–]\d{1,4})?)*)?(\s*(?:ch\.?|chapter|sect?\.?|§)\s*[\d.]+)?(ff?\.?)?/i);
+                            const extraMatch = after.match(/^([a-z])?(\/\d{2,4}[a-z]?)?((?:[-–](?:1[5-9]|20)\d{2}|[-–]\d{2}(?![\d.]))[a-z]?)?(\s*\[(?:\d{4}[a-z]?(?:\s*[:,]\s*(?:(?:pp?|chs?|sects?|vols?)\.\s*|§§?\s*)?[\dixvlc]+(?:n\d*)?(?:\s*[-–]\s*[\dixvlc]+(?:n\d*)?)?)?|(?:pp?\.\s*)?[\dixvlc]{1,4}(?:n\d*)?(?:\s*[-–]\s*[\dixvlc]+)?)\])?((?::\s*(?:(?:chs?|chap|chapters?|pp?|sects?|vols?|nn?)\.?\s*|§§?\s*)?(?:\d+(?:\.\d+)*(?:n\d*|ff?\.?)?|[ixvlc]+(?![a-z]))|,\s*(?:pp?\.\s*)?\d{1,3}(?!\d)(?:n\d*)?|,\s*(?:[Pp]art|[Bb]ook|[Ll]ecture|[Ee]ssay|[Aa]ppendix|[Vv]ol\.|[Cc]hapter)\s+[A-Za-z0-9]+)(?:[-–]\d{1,4}(?:n\d*)?)?(?:,\s*(?:pp?\.\s*)?\d{1,3}(?!\d)(?:n\d*)?(?:[-–]\d{1,4})?)*)?(\s*(?:ch\.?|chapter|sect?\.?|§)\s*[\d.]+)?(ff?\.?)?/i);
                             if (extraMatch && extraMatch[0]) linkEnd = yearEnd + extraMatch[0].length;
                             if (text.slice(linkStart, linkEnd).includes('(') && text[linkEnd] === ')') linkEnd++;
                             replacements.push({ start: linkStart, end: linkEnd, entries, el: makeCiteLink(entries, text.slice(linkStart, linkEnd)) });
@@ -3775,6 +4230,59 @@
         // entry, optionally to a section of it, or to a section of this entry. Notes and
         // citations have their own cards; everything else (the sidebar, the header) has none.
         const ENTRY_PATH = /\/entries\/[^/#?]+\/?(?:index\.html)?$/i;
+        // The figure or table a link like "Figure 3" or "Table 2" points to: the anchor sits in
+        // it, or (an empty <a name>) just before it.
+        function findFigure(tgt) {
+            if (/^H[1-6]$/.test(tgt.tagName)) return null;
+            // An equation numbered by the maths renderer itself (\label{…} and \eqref{…} in the
+            // entry's TeX): the link points inside the rendered formula ("#mjx-eqn-eqmaxwell"), so
+            // the whole displayed formula it sits in is what's shown.
+            const inMath = tgt.closest('mjx-container, .MathJax_Display, .MJXc-display, .MathJax_CHTML, .MathJax_SVG_Display, .MathJax');
+            if (inMath) {
+                const disp = tgt.closest('.MJXc-display, .MathJax_Display, .MathJax_SVG_Display, mjx-container[display="true"]') || inMath;
+                return disp;
+            }
+            // a displayed equation: an element holding nothing but display maths
+            // (its text, apart from the maths itself, rendered or not, is next to nothing)
+            const textBesideMath = el => {
+                const c = el.cloneNode(true);
+                c.querySelectorAll('mjx-container, .MathJax, .MathJax_Display, .MathJax_Preview, .MathJax_CHTML, script').forEach(x => x.remove());
+                return c.textContent.replace(/\\\[[\s\S]*?\\\]|\$\$[\s\S]*?\$\$/g, '').replace(/\s+/g, '');
+            };
+            const isEq = el => el && el.nodeType === 1 && el.matches('div, p, span, td, center') &&
+                (el.querySelector('mjx-container, .MathJax_Display, .MathJax_CHTML') || /\\\[|\$\$|\\begin\{/.test(el.textContent)) &&
+                textBesideMath(el).length < 40 && !el.querySelector('p p');
+            if (isEq(tgt)) return tgt;
+            const eqParent = tgt.parentElement && !tgt.textContent.trim() && isEq(tgt.parentElement) ? tgt.parentElement : null;
+            if (eqParent) return eqParent;
+            const isFig = el => el && el.nodeType === 1 && (el.matches('.figure, figure, table') || (el.matches('div, p, blockquote, center') && el.querySelector('img, svg, table') && el.textContent.trim().length < 600));
+            const inside = tgt.closest('.figure, figure, table');
+            if (inside && inside.closest('#main-text, #preamble')) return inside.closest('.figure, figure') || inside;
+            if (tgt.textContent.trim()) return null;
+            let n = tgt.nextElementSibling || (tgt.parentElement && !tgt.parentElement.textContent.trim() ? tgt.parentElement.nextElementSibling : null);
+            if (!n && tgt.parentElement) n = tgt.parentElement.nextElementSibling;
+            return isFig(n) ? n : null;
+        }
+
+        // A link to a passage of this page rather than a section, "Theorem 1", "Definition 3",
+        // "(P2)": the passage itself (a block, or the paragraph the anchor sits in) is shown,
+        // as it is, formulas included. Not for headings, and not for long stretches of text.
+        function findPassage(tgt) {
+            if (/^H[1-6]$/.test(tgt.tagName) || tgt.closest('h1, h2, h3, h4, h5, h6, #bibliography, #sep-notes')) return null;
+            let el = tgt;
+            if (!el.textContent.trim()) el = el.nextElementSibling || (el.parentElement && el.parentElement.closest('p, li, blockquote, dd'));
+            if (!el || /^H[1-6]$/.test(el.tagName)) return null;
+            el = el.closest('p, li, blockquote, dd, div') === el ? el : (el.closest('p, li, blockquote, dd') || el);
+            if (!el.closest('#main-text, #preamble') || el.matches('#main-text, #preamble, #aueditable')) return null;
+            if (el.querySelector('h1, h2, h3, h4, h5, h6')) return null;
+            const n = el.textContent.replace(/\s+/g, ' ').trim().length;
+            return n > 10 && n < 1800 ? el : null;
+        }
+        function passageLabel(a, el) {
+            const m = (a.textContent + ' ' + el.textContent).trim().match(/^(theorem|lemma|definition|proposition|corollary|example|principle|axiom|claim|conjecture|condition|observation|fact|premise|thesis|argument|rule|law)\b/i);
+            return m ? m[1].charAt(0).toUpperCase() + m[1].slice(1).toLowerCase() : 'Passage';
+        }
+
         function previewKind(a) {
             if (!a.closest('#preamble, #main-text, #sep-notes, #related-entries, .sep-mnote')) return null;
             const raw = a.getAttribute('href');
@@ -3786,9 +4294,22 @@
             const hash = u.hash ? decodeURIComponent(u.hash.slice(1)) : '';
             if (norm(u.pathname) === norm(location.pathname)) {
                 if (!hash || /^note/i.test(hash)) return null;
+                // Some entries link their citations to the bibliography themselves
+                // ("<a href="#Neu44">von Neumann and Morgenstern (1944)</a>"): those get the
+                // reference card, not a section preview.
+                const tgt = document.getElementById(hash) || document.getElementsByName(hash)[0];
+                const bibItem = tgt && tgt.closest('#bibliography') && !tgt.matches('h1, h2, h3, h4, #bibliography') && tgt.closest('#bibliography li, #bibliography p, #bibliography dd');
+                if (bibItem) return { type: 'bib', hash, el: bibItem };
+                if (tgt && tgt.closest('#bibliography')) return null;   // "see the Bibliography": just a link
+                const fig = tgt && findFigure(tgt);
+                if (fig) return { type: 'figure', hash, el: fig };
+                const blk = tgt && findPassage(tgt);
+                if (blk) return { type: 'figure', hash, el: blk, label: passageLabel(a, blk) };
                 return { type: 'section', hash };
             }
             if (ENTRY_PATH.test(u.pathname)) return { type: 'entry', url: u.origin + norm(u.pathname), hash };
+            // a supplement page of an entry ("extended description of Figure 1")
+            if (/\/entries\/[^/]+\/(?!notes\.html?$)[^/]+\.html?$/i.test(u.pathname)) return { type: 'entry', url: u.origin + u.pathname, hash };
             return null;
         }
 
@@ -3817,17 +4338,20 @@
                 if (target) {
                     let head = isHead(target) ? target : target.closest('h1, h2, h3, h4');
                     if (!head && isHead(target.nextElementSibling)) head = target.nextElementSibling;
+                    if (!head && isHead(target.firstElementChild)) head = target.firstElementChild;   // <div id="fig1"><h3>…
                     if (head) {
                         const para = firstPara(head.nextElementSibling);
                         // (the heading number sits in its own span here, so restore the space after it)
                         const heading = clean(head.textContent).replace(/^(\d+(?:\.\d+)*\.?)(?=[^\s.\d])/, '$1 ');
                         return { heading, text: para ? cut(para.textContent) : '' };
                     }
-                    const block = target.closest('p, li, blockquote, dd') || target.parentElement;
+                    const block = target.closest('p, li, blockquote, dd');
                     return { heading: '', text: block ? cut(block.textContent) : '' };
                 }
             }
-            const p = [...doc.querySelectorAll('#preamble p, #main-text p')].find(x => clean(x.textContent).length > 40);
+            // (a supplement page has no preamble or main-text: its first real paragraph will do)
+            const p = [...doc.querySelectorAll('#preamble p, #main-text p')].find(x => clean(x.textContent).length > 40)
+                || [...doc.querySelectorAll('#aueditable p')].find(x => clean(x.textContent).length > 40 && !x.closest('#bibliography, #academic-tools, #other-internet-resources, #related-entries, #article-copyright'));
             return { heading: '', text: p ? cut(p.textContent) : '' };
         }
 
@@ -3848,24 +4372,81 @@
         // For an entry's opening only the start of the page is downloaded (the opening paragraph
         // sits near the top), which is several times quicker than fetching the whole entry.
         const previewData = new Map();
+        // The "macros: { name: "…", name: ["…", 2], … }" part of an entry's MathJax settings,
+        // read as text (never run): name → [definition, number of arguments].
+        function parseTexMacros(js) {
+            const out = {};
+            const at = js.search(/macros\s*:\s*\{/);
+            if (at < 0) return out;
+            const str = '("(?:[^"\\\\]|\\\\.)*"|\'(?:[^\'\\\\]|\\\\.)*\')';
+            const re = new RegExp('([A-Za-z]+)\\s*:\\s*(?:' + str + '|\\[\\s*' + str + '\\s*(?:,\\s*(\\d+))?[^\\]]*\\])', 'g');
+            const unq = q => q.slice(1, -1).replace(/\\(.)/g, '$1');
+            re.lastIndex = at;
+            let m;
+            while ((m = re.exec(js))) {
+                const def = m[2] || m[3];
+                if (def) out[m[1]] = [unq(def), m[4] ? +m[4] : 0];
+            }
+            return out;
+        }
+        // Spell out such shortcuts in a passage of TeX: "\name" (with its {arguments}) becomes its
+        // definition, a few times over for shortcuts built from others.
+        function expandTexMacros(text, macros) {
+            if (!macros || !text) return text;
+            const names = Object.keys(macros).sort((a, b) => b.length - a.length);
+            if (!names.length) return text;
+            const head = new RegExp('\\\\(' + names.join('|') + ')(?![A-Za-z])', 'g');
+            for (let pass = 0; pass < 3; pass++) {
+                let out = '', last = 0, changed = false, m;
+                head.lastIndex = 0;
+                while ((m = head.exec(text))) {
+                    const [def, n] = macros[m[1]];
+                    let pos = m.index + m[0].length, args = [];
+                    for (let a = 0; a < n; a++) {
+                        while (text[pos] === ' ') pos++;
+                        if (text[pos] !== '{') { args.push(text[pos] || ''); pos++; continue; }
+                        let depth = 0, start = pos;
+                        for (; pos < text.length; pos++) { if (text[pos] === '{') depth++; else if (text[pos] === '}' && --depth === 0) break; }
+                        args.push(text.slice(start + 1, pos)); pos++;
+                    }
+                    out += text.slice(last, m.index) + '{' + def.replace(/#(\d)/g, (_, d) => args[d - 1] || '') + '}';
+                    last = pos; head.lastIndex = pos; changed = true;
+                }
+                text = out + text.slice(last);
+                if (!changed) break;
+            }
+            return text;
+        }
+
         function entryPreview(k) {
             const key = k.url + '#' + (k.hash || '');
             if (previewData.has(key)) return previewData.get(key);
             try {
-                const stored = JSON.parse(sessionStorage.getItem('sep-prev:' + key) || 'null');
-                if (stored) { const p = Promise.resolve(stored); previewData.set(key, p); return p; }
+                const stored = JSON.parse(sessionStorage.getItem('sep-prev2:' + key) || 'null');
+                if (stored && stored.ex && (stored.ex.text || stored.ex.heading)) { const p = Promise.resolve(stored); previewData.set(key, p); return p; }
             } catch (e) {}
             const extract = doc => {
                 const h1 = doc.querySelector('#aueditable h1, h1');
-                return { title: h1 ? h1.textContent.replace(/\s+/g, ' ').trim() : '', ex: previewExcerpt(doc, k.hash) };
+                // (a supplement has no h1; its own heading names it)
+                const h2 = !h1 && doc.querySelector('#aueditable h2');
+                const title = h1 ? h1.textContent : h2 ? h2.textContent : (doc.title || '').replace(/\s*\(Stanford Encyclopedia of Philosophy\)\s*$/i, '');
+                return { title: title.replace(/\s+/g, ' ').trim(), ex: previewExcerpt(doc, k.hash),
+                    hasLocal: !!doc.querySelector('script[src="local.js"]') };
             };
+            // An entry with formulas may define its own TeX shortcuts in its local.js (\Lrightarrow,
+            // \const{…}); this page's MathJax doesn't know them, so they're read here and spelled
+            // out in the preview's text before it is typeset.
+            const withMacros = d => !d.hasLocal || !/\\[([]/.test(d.ex.text || '') ? d
+                : fetch(new URL('local.js', k.url)).then(r => r.ok ? r.text() : '').then(js => ({ ...d, macros: parseTexMacros(js) }), () => d);
             const full = () => loadEntryDoc(k.url).then(extract);
             const pr = (k.hash ? full()
                 : fetch(k.url, { headers: { Range: 'bytes=0-65535' } })
                     .then(r => (r.ok || r.status === 206) ? r.text() : Promise.reject())
                     .then(html => { const d = extract(new DOMParser().parseFromString(html, 'text/html')); return d.ex.text && d.title ? d : full(); })
                     .catch(full))
-                .then(d => { try { sessionStorage.setItem('sep-prev:' + key, JSON.stringify(d)); } catch (e) {} return d; });
+                .then(withMacros)
+                // (an empty result isn't kept, so a later visit can try again)
+                .then(d => { try { if (d.ex && (d.ex.text || d.ex.heading)) sessionStorage.setItem('sep-prev2:' + key, JSON.stringify(d)); } catch (e) {} return d; });
             pr.catch(() => previewData.delete(key));
             previewData.set(key, pr);
             return pr;
@@ -3909,17 +4490,60 @@
             // Anchors the card to the line fragment under the pointer (a link that
             // wraps has one box per line) and positions it in page coordinates, so
             // it scrolls with the text instead of staying put on screen.
-            const show = (el, label, html, ev) => {
+            // (html may also be an element, such as a copy of a figure; wide cards are for those)
+            const show = (el, label, html, ev, wide = false) => {
                 clearTimeout(timeout);
+                lastEl = el; lastEv = ev;
                 labelEl.textContent = label;
-                textEl.innerHTML = html;
-                if (/\\[([]|\$\$/.test(html)) typesetMath(['sep-tip-text']);
+                let needsMath = false;
+                if (typeof html === 'string') {
+                    textEl.innerHTML = html;
+                    needsMath = /\\[([]|\$\$/.test(html);
+                } else {
+                    textEl.innerHTML = '';
+                    textEl.appendChild(html);
+                }
+                tip.classList.toggle('sep-tip-wide', wide);
+                // Opened by a tap, a card ends with a link to where it points (on a touch screen the
+                // tap opens the card instead of following the link).
+                if (touchOpen && el && el.getAttribute && el.getAttribute('href')) {
+                    const href = el.getAttribute('href');
+                    const u = new URL(href, location.href);
+                    const samePage = u.pathname.replace(/index\.html?$/i, '') === location.pathname.replace(/index\.html?$/i, '') && !!u.hash;
+                    const where = !samePage ? 'Open' : /^Note\b/.test(label) ? 'Go to note' : /^Reference|references$/.test(label) ? 'Go to bibliography' : 'Go to ' + label.toLowerCase();
+                    const row = document.createElement('div');
+                    row.className = 'sep-ref-actions sep-goto';
+                    const go = document.createElement('a');
+                    go.href = href;
+                    go.textContent = where + ' →';
+                    go.addEventListener('click', () => { tip.classList.remove('show'); hovered = null; });
+                    row.appendChild(go);
+                    textEl.appendChild(row);
+                }
+                const showId = ++showSeq;
+                tip.classList.toggle('sep-tip-pending', needsMath);
+                if (needsMath) {
+                    const reveal = () => {
+                        if (showId !== showSeq || !tip.classList.contains('sep-tip-pending')) return;
+                        tip.style.left = '0px'; tip.style.top = '0px';   // (re-measured at its new size)
+                        tip.classList.remove('sep-tip-pending');
+                        position();
+                    };
+                    typesetMath(['sep-tip-text'], reveal);
+                    setTimeout(reveal, 1500);   // (never held back longer than this)
+                }
                 // Measure the card at its natural width first. Left where it last was (say near
                 // the right edge), it would be squeezed into the little space left there and come
                 // out as a tall, narrow column.
                 tip.style.left = '0px';
                 tip.style.top = '0px';
                 tip.classList.add('show');
+                position();
+            };
+            let showSeq = 0, lastEl = null, lastEv = null;
+            const position = () => {
+                const el = lastEl, ev = lastEv;
+                if (!el) return;
 
                 const rects = [...el.getClientRects()];
                 let r = rects[0] || el.getBoundingClientRect();
@@ -3970,9 +4594,17 @@
                     }
                     return;
                 }
-                const m = a.getAttribute('href') && a.getAttribute('href').match(/#note-?(\d+)/);
+                const m = a.getAttribute('href') && (a.getAttribute('href').match(/#note-?(\d+)/) || a.getAttribute('href').match(/notes\.html#(\d+)$/));
                 if (!m || !notesData[m[1]]) return;
                 if (document.documentElement.classList.contains('sep-margin-on')) return;
+                const live = document.querySelector(`#sep-notes-list [id="note-${m[1]}"] .sep-note-content, #sep-notes-list [id="note${m[1]}"] .sep-note-content`);
+                if (live && live.querySelector('mjx-container, .MathJax, .MathJax_Display')) {
+                    const copy = live.cloneNode(true);
+                    copy.querySelectorAll('[id]').forEach(x => x.removeAttribute('id'));
+                    copy.querySelectorAll('.sep-note-back, a[href^="#ref"]').forEach(x => x.remove());
+                    show(a, 'Note ' + m[1], copy, ev);
+                    return;
+                }
                 show(a, 'Note ' + m[1], notesData[m[1]], ev);
             };
             // Links to another entry or a section get a preview after a short pause (0.2s), so
@@ -3987,37 +4619,192 @@
                 let ready = null;
                 if (pending) pending.then(d => { ready = d; }, () => {});
                 clearTimeout(previewTimer);
+                if (k.type === 'figure') {
+                    const copy = k.el.cloneNode(true);
+                    copy.querySelectorAll('[id]').forEach(x => x.removeAttribute('id'));
+                    copy.removeAttribute('id');
+                    copy.classList.add('sep-tip-figure');
+                    if (k.label) copy.classList.add('sep-tip-passage');
+                    // (called whatever the link or the caption calls it; failing that, by its content)
+                    const named = (a.textContent + ' ' + ((k.el.querySelector('.figlabel, caption') || {}).textContent || '')).trim();
+                    const isTable = /^table/i.test(named) || (!/^fig/i.test(named) && !k.el.querySelector('img, svg') && !!k.el.querySelector('table, tr'));
+                    const isEq = /^(eq|\()/i.test(named) || (!k.el.querySelector('img, svg, table') && !!k.el.querySelector('mjx-container, .MathJax_Display, .MathJax'));
+                    previewTimer = setTimeout(() => {
+                        if (hovered !== a) return;
+                        show(a, k.label || (isEq ? 'Equation' : isTable ? 'Table' : 'Figure'), copy, ev, !isEq && !k.label);
+                    }, 0);
+                    return;
+                }
+                if (k.type === 'bib') {
+                    const e = bibEntries.find(x => x.el === k.el || x.el.contains(k.el) || k.el.contains(x.el));
+                    const text = k.el.textContent.replace(/\s+/g, ' ').trim();
+                    const ref = e || { text: k.el.innerHTML, author: text.split(/[,(]/)[0] };
+                    show(a, 'Reference', ref.text + refActions(ref), ev);
+                    return;
+                }
+                // (a preview of another page ends with a way to open it in a new tab, so it can be
+                // read later without losing one's place here)
+                const openRow = k.type === 'entry'
+                    ? `<div class="sep-ref-actions"><a href="${escapeHtml(a.href)}" target="_blank" rel="noopener">Open in new tab ↗</a></div>` : '';
                 const card = (label, title, ex) => {
                     if (!ex.text && !ex.heading) return;
                     const head = title ? `<strong>${escapeHtml(title)}</strong>` : '';
                     const sub = ex.heading ? `<strong>${escapeHtml(ex.heading)}</strong>` : '';
-                    show(a, label, [head && !sub ? head : '', sub, ex.text ? `<p>${escapeHtml(ex.text)}</p>` : ''].filter(Boolean).join(''), ev);
+                    show(a, label, [head && !sub ? head : '', sub, ex.text ? `<p>${escapeHtml(ex.text)}</p>` : ''].filter(Boolean).join('') + openRow, ev);
                 };
-                const entryCard = d => card(k.hash && d.title ? d.title : 'SEP entry', d.title, d.ex);
+                const entryCard = d => card(k.hash && d.title ? d.title : /\.html?$/i.test(k.url) && !/\/index\.html?$/i.test(k.url) ? 'Supplement' : 'SEP entry', d.title,
+                    d.macros ? { ...d.ex, text: expandTexMacros(d.ex.text, d.macros), heading: expandTexMacros(d.ex.heading, d.macros) } : d.ex);
                 previewTimer = setTimeout(() => {
                     if (hovered !== a) return;
                     if (k.type === 'section') { card('Section', '', previewExcerpt(document, k.hash)); return; }
                     if (ready) { entryCard(ready); return; }
-                    show(a, 'SEP entry', `<strong>${escapeHtml(a.textContent.replace(/\s+/g, ' ').trim())}</strong><p class="sep-tip-loading">Loading…</p>`, ev);
+                    show(a, 'SEP entry', `<strong>${escapeHtml(a.textContent.replace(/\s+/g, ' ').trim())}</strong><p class="sep-tip-loading">Loading…</p>` + openRow, ev);
                     pending.then(d => { if (hovered === a) entryCard(d); }, () => { if (hovered === a) hide(); });
-                }, 200);
+                }, k.type === 'section' ? 0 : 150);   // (this page's own sections show at once, like citations)
             };
+            // ("see footnote 22" and the like, pointing at a note of this entry)
+            const isNoteLink = a => /(^|\/|notes\.html|index\.html)#note-?\d+$/.test(a.getAttribute('href') || '') && !!a.closest('#main-text, #preamble, #sep-notes, .sep-mnote, #sep-tip');
             const target = el => {
                 const a = el && el.closest && el.closest('a[href], .sep-cite');
                 if (!a || tip.contains(a)) return null;
-                if (a.matches('.sep-cite, sup a')) return a;
+                if (a.matches('.sep-cite, sup a') || isNoteLink(a)) return a;
                 return previewKind(a) ? a : null;
             };
             let hovered = null;
-            document.addEventListener('mouseover', ev => {
+            // Touch screens have no hover. There, the first tap on a citation, note or preview
+            // link opens its card (the browser's imitation mouse events after a tap are ignored);
+            // a second tap on the same link follows it; a tap anywhere else closes the card.
+            // The dimmed layer behind a box on a phone. Which box is open is watched on the three
+            // boxes themselves; the layer only takes effect on phones (see the stylesheet).
+            const scrim = document.createElement('div');
+            scrim.id = 'sep-scrim';
+            document.body.appendChild(scrim);
+            const syncModal = () => {
+                const open = tip.classList.contains('show') ||
+                    ['sep-panel', 'sep-cite'].some(id => { const el = document.getElementById(id); return el && el.classList.contains('open'); });
+                document.documentElement.classList.toggle('sep-modal-open', open);
+            };
+            const watched = new Set();
+            const watchBoxes = () => {
+                [tip, document.getElementById('sep-panel'), document.getElementById('sep-cite')].forEach(el => {
+                    if (!el || watched.has(el)) return;
+                    watched.add(el);
+                    new MutationObserver(syncModal).observe(el, { attributes: true, attributeFilter: ['class'] });
+                });
+            };
+            watchBoxes();
+            [500, 2000, 5000].forEach(ms => setTimeout(watchBoxes, ms));
+            scrim.addEventListener('click', ev => {
+                ev.preventDefault();
+                ev.stopPropagation();
+                hovered = null;
+                clearTimeout(previewTimer);
+                tip.classList.remove('show');
+                ['sep-panel', 'sep-cite'].forEach(id => {
+                    const el = document.getElementById(id);
+                    if (el && el.classList.contains('open')) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+                });
+                syncModal();
+            });
+            // While a box is open on a phone, or the contents drawer is out, the page behind stays
+            // put: a drag anywhere but inside the box (or the drawer) is simply not passed on.
+            // (Phones ignore the usual way of stopping a page scrolling, overflow: hidden.) Inside,
+            // the box scrolls as usual and doesn't hand the scroll on to the page when it ends.
+            const phoneBoxQuery = mq('screen and (max-width: 600px) and (pointer: coarse)');
+            const scrollLocked = () => {
+                const root = document.documentElement;
+                const sug = document.getElementById('sep-suggest');
+                return root.classList.contains('sep-toc-drawer') && narrowQuery.matches ||
+                    root.classList.contains('sep-modal-open') && phoneBoxQuery.matches ||
+                    // (the search, floating over the page or with its suggestions open, and the
+                    // Search tips panel)
+                    root.classList.contains('sep-search-float') || root.classList.contains('sep-tips-open') ||
+                    !!(sug && sug.classList.contains('open') && phoneBoxQuery.matches);
+            };
+            document.addEventListener('touchmove', e => {
+                if (!scrollLocked()) return;
+                // (allowed only where something inside the box or drawer can itself scroll)
+                const box = e.target.closest && e.target.closest('#sep-panel, #sep-cite, #sep-tip, #sep-toc, #sep-suggest, .sep-tips-card');
+                for (let el = e.target; box && el && el !== box.parentElement; el = el.parentElement) {
+                    if (el.scrollHeight > el.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(el).overflowY)) return;
+                }
+                e.preventDefault();
+            }, { passive: false, capture: true });
+            let lastTouch = -1e9;
+            let touchOpen = false;   // (the card on screen was opened by a tap)
+            let closedBy = null;     // (set when a tap just closed a card: that tap does nothing more)
+            const fromTouch = () => performance.now() - lastTouch < 900;
+            // A tap is handled when the finger lifts (pointerup), not on the "click" that browsers
+            // send afterwards: iPhones sometimes hold that click back or send it elsewhere (to the
+            // nearest link they guess the finger meant), and then nothing happened. The click that
+            // follows a handled tap is swallowed, so the link isn't also followed.
+            let downAt = null, tapHandled = 0;
+            const openFromTap = (a, ev) => {
+                hovered = a;
+                touchOpen = true;
+                if (a.matches('.sep-cite, sup a') || isNoteLink(a)) cardFor(a, ev);
+                else previewFor(a, ev);
+                // (should no card come up, for whatever reason, the tap does what it always did and
+                // follows the link, rather than doing nothing at all)
+                setTimeout(() => {
+                    if (hovered === a && !tip.classList.contains('show') && a.href) location.assign(a.href);
+                }, 800);
+            };
+            window.addEventListener('pointerdown', ev => {
+                if (ev.pointerType !== 'touch') return;
+                lastTouch = performance.now();
+                downAt = { x: ev.clientX, y: ev.clientY, t: lastTouch, el: ev.target };
+                // (with a card open, everything outside it is background: a tap there, the link
+                // that opened it included, just closes it)
+                closedBy = null;
+                if (ev.target === scrim) return;   // (on a phone the dimmed layer closes it, on its own click)
+                if (tip.classList.contains('show') && !tip.contains(ev.target)) {
+                    closedBy = target(ev.target) || true;
+                    hovered = null;
+                    clearTimeout(previewTimer);
+                    tip.classList.remove('show');
+                }
+            }, true);
+            window.addEventListener('pointerup', ev => {
+                if (ev.pointerType !== 'touch' || !downAt) return;
+                const d = downAt;
+                downAt = null;
+                lastTouch = performance.now();
+                if (Math.hypot(ev.clientX - d.x, ev.clientY - d.y) > 10 || lastTouch - d.t > 700) return;   // (a drag or a long press)
+                const a = target(d.el) || target(ev.target);
+                if (!a) return;
+                tapHandled = lastTouch;
+                if (closedBy) { closedBy = null; return; }   // (that tap only closed the card on screen)
+                openFromTap(a, ev);
+            }, true);
+            window.addEventListener('click', ev => {
+                if (!fromTouch()) return;
+                // (the click that follows a tap already handled when the finger lifted, wherever
+                // the browser sends it, is swallowed, once)
+                if (tapHandled && performance.now() - tapHandled < 900) {
+                    tapHandled = 0;
+                    ev.preventDefault();
+                    ev.stopImmediatePropagation();
+                    return;
+                }
                 const a = target(ev.target);
+                if (!a) return;
+                ev.preventDefault();
+                ev.stopImmediatePropagation();
+                if (closedBy) { closedBy = null; return; }
+                openFromTap(a, ev);
+            }, true);
+            document.addEventListener('mouseover', ev => {
+                if (fromTouch()) return;
+                const a = target(ev.target);
+                if (a) touchOpen = false;
                 if (!a || a === hovered) return;
                 hovered = a;
-                if (a.matches('.sep-cite, sup a')) cardFor(a, ev);
+                if (a.matches('.sep-cite, sup a') || isNoteLink(a)) cardFor(a, ev);
                 else previewFor(a, ev);
             });
             document.addEventListener('mouseout', ev => {
-                if (!hovered) return;
+                if (!hovered || fromTouch()) return;
                 if (ev.relatedTarget && hovered.contains(ev.relatedTarget)) return;
                 if (target(ev.target) !== hovered) return;
                 hovered = null;
@@ -4129,6 +4916,10 @@
             const book = f.booktitle || 'The Stanford Encyclopedia of Philosophy';
             const bookApa = book.split(' ').map((w, i) => (i === 0 || w === 'Stanford') ? w : w.toLowerCase()).join(' ');
             const pub = f.publisher || 'Metaphysics Research Lab, Stanford University';
+            // In APA and Chicago references the SEP's publisher is given as plain "Stanford
+            // University" (as in the style guides' own examples), not SEP's full "Metaphysics
+            // Research Lab, Stanford University", which only the BibTeX record, SEP's own data, keeps.
+            const pubApa = /stanford university/i.test(pub) ? 'Stanford University' : pub;
             const url = f.howpublished || f.url || '';
             const e = escapeHtml;
             const make = html => ({ html, text: html.replace(/<\/?i>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'") });
@@ -4137,10 +4928,10 @@
             if (au.length && title) {
                 const apaAu = list(au.map(p => `${p.last}, ${initials(p.first)}`), '&', true);
                 const apaEd = list(ed.map(p => `${initials(p.first)} ${p.last}`), '&', false);
-                out.apa = make(`${e(apaAu)} (${e(f.year || 'n.d.')}). ${e(titleP)} In ${e(apaEd)} (${ed.length > 1 ? 'Eds.' : 'Ed.'}), <i>${e(bookApa)}</i>${f.edition ? ` (${e(f.edition)} ed.)` : ''}. ${e(pub)}. ${e(url)}`);
+                out.apa = make(`${e(apaAu)} (${e(f.year || 'n.d.')}). ${e(titleP)} In ${e(apaEd)} (${ed.length > 1 ? 'Eds.' : 'Ed.'}), <i>${e(bookApa)}</i>${f.edition ? ` (${e(f.edition)} ed.)` : ''}. ${e(pubApa)}. ${e(url)}`);
                 const chAu = list(au.map((p, i) => i === 0 ? `${p.last}, ${p.first}` : `${p.first} ${p.last}`), 'and', true);
                 const chEd = list(ed.map(p => `${p.first} ${p.last}`), 'and', false);
-                out.chicago = make(`${e(chAu)}. “${e(titleP)}” In <i>${e(book)}</i>, edited by ${e(chEd)}.${f.edition ? ` ${e(f.edition)} ed.` : ''} ${e(pub)}, ${e(f.year || '')}. ${e(url)}.`);
+                out.chicago = make(`${e(chAu)}. “${e(titleP)}” In <i>${e(book)}</i>, edited by ${e(chEd)}.${f.edition ? ` ${e(f.edition)} ed.` : ''} ${e(pubApa)}, ${e(f.year || '')}. ${e(url)}.`);
             }
             out.bibtex = make(e(d.bibtex));
             return out;
@@ -4193,7 +4984,7 @@
             } catch (e) {
                 const r = document.createRange();
                 r.selectNodeContents(pop.querySelector('.sep-cite-out'));
-                const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+                const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
                 try { document.execCommand('copy'); } catch (e2) { return; }
                 sel.removeAllRanges();
             }
@@ -4249,7 +5040,7 @@
             const max = document.documentElement.scrollHeight - window.innerHeight;
             const end = Math.max(0, Math.min(max, Math.round(y)));
             const d = end - start;
-            cancelAnimationFrame(glideRaf);
+            window.cancelAnimationFrame(glideRaf);
             if (!d) return;
             if (!entryMode || reduceMotion.matches) { window.scrollTo(0, end); return; } // other pages jump instantly
             const dur = Math.min(700, 280 + Math.sqrt(Math.abs(d)) * 4.5);
@@ -4258,7 +5049,7 @@
             // Leftover trackpad momentum from scrolling the contents list must not cancel the glide.
             const stop = e => {
                 if (e && e.target && e.target.closest && e.target.closest('#sep-toc, #sep-panel, #sep-cite, #sep-tip')) return;
-                cancelAnimationFrame(glideRaf); glideRaf = null; off();
+                window.cancelAnimationFrame(glideRaf); glideRaf = null; off();
             };
             addEventListener('wheel', stop, { passive: true });
             addEventListener('touchstart', stop, { passive: true });
@@ -4266,9 +5057,9 @@
                 const t = Math.min(1, (now - t0) / dur);
                 const ease = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
                 window.scrollTo(0, start + d * ease);
-                if (t < 1) glideRaf = requestAnimationFrame(step); else { glideRaf = null; off(); }
+                if (t < 1) glideRaf = window.requestAnimationFrame(step); else { glideRaf = null; off(); }
             };
-            glideRaf = requestAnimationFrame(step);
+            glideRaf = window.requestAnimationFrame(step);
         }
         function goTop() { glideTo(0); }
 
@@ -4282,7 +5073,7 @@
                 const el = id && (document.getElementById(id) || document.getElementsByName(id)[0]);
                 if (!el) return;
                 e.preventDefault();
-                const margin = parseFloat(getComputedStyle(el).scrollMarginTop) || 0;
+                const margin = parseFloat(window.getComputedStyle(el).scrollMarginTop) || 0;
                 glideTo(el.getBoundingClientRect().top + window.scrollY - margin);
                 if (location.hash !== '#' + id) history.pushState(null, '', '#' + id);
             });
@@ -4300,7 +5091,7 @@
         window.addEventListener('scroll', () => {
             if (scrollQueued) return;
             scrollQueued = true;
-            requestAnimationFrame(() => {
+            window.requestAnimationFrame(() => {
                 scrollQueued = false;
                 const y = window.scrollY;
                 for (const fn of scrollTasks) fn(y);
@@ -4379,10 +5170,138 @@
         }
 
         // Mark real figures (not inline symbols) so dark themes can give them a white card.
+        // A table wider than the text column (long formulas in its cells, say) scrolls sideways
+        // inside its own strip instead of running past the column. Checked again later, as
+        // typeset formulas can change a table's width.
+        // Displayed formulas wider than the column (on a phone, mostly) get a scroll box of their
+        // own; the rest are left as they are.
+        function guardWideMath() {
+            document.querySelectorAll('#aueditable :is(mjx-container[display="true"], .MathJax_Display, .MJXc-display, .MJXp-display)').forEach(el => {
+                const box = el.parentElement && el.parentElement.closest('#aueditable');
+                if (!box) return;
+                const room = el.parentElement.clientWidth;
+                const need = Math.max(el.scrollWidth, ...[...el.children].map(c => c.scrollWidth));
+                el.classList.toggle('sep-math-scroll', need > room + 6);
+            });
+        }
+
+        function guardWideTables() {
+            guardWideMath();
+            const mt = document.getElementById('main-text');
+            if (!mt) return;
+            const limit = mt.clientWidth + 2;
+            mt.querySelectorAll('table').forEach(t => {
+                if (t.parentElement.closest('table') || t.parentElement.classList.contains('sep-table-scroll')) return;
+                if (t.getBoundingClientRect().width <= limit) return;
+                const wrap = document.createElement('div');
+                wrap.className = 'sep-table-scroll';
+                t.replaceWith(wrap);
+                wrap.appendChild(t);
+            });
+        }
+        [4000, 9000].forEach(ms => setTimeout(() => { if (entryMode) guardWideTables(); }, ms));
+        // (formulas are typeset a moment after the page arrives, so they're checked early too)
+        [1200, 2500, 18000].forEach(ms => setTimeout(() => { if (entryMode) guardWideMath(); }, ms));
+
         function markFigures() {
+            // A paragraph that opens with a bold label, "Definition 4 (…)", "Proposition 1.", is a
+            // stated definition, theorem or the like, set as a block of its own.
+            document.querySelectorAll('#main-text p, #preamble p').forEach(p => {
+                const first = p.firstElementChild;
+                const lead = p.textContent.replace(/^[\s\u00a0]+/, '');
+                if (first && /^(STRONG|B)$/.test(first.tagName) && lead.startsWith(first.textContent.trim().slice(0, 12)) &&
+                    /^(Definition|Proposition|Theorem|Lemma|Corollary|Claim|Axiom|Postulate|Principle|Fact|Observation|Example|Remark|Conjecture|Thesis|Assumption|Condition)\b/i.test(first.textContent.trim())) {
+                    p.classList.add('sep-statement');
+                }
+            });
+            // Paragraphs that continue a sentence (they open in lower case: "where…", "and…").
+            document.querySelectorAll('#main-text > p, #main-text div > p, #preamble > p').forEach(p => {
+                const t = p.textContent.replace(/^[\s\u00a0]+/, '');
+                if (/^[a-z]/.test(t) && p.previousElementSibling) p.classList.add('sep-cont');
+            });
+            guardWideTables();
             document.querySelectorAll('#aueditable img').forEach(img => {
                 const mark = () => { if (img.naturalWidth > 80 || img.naturalHeight > 48) img.classList.add('sep-fig'); };
                 if (img.complete) mark(); else img.addEventListener('load', mark, { once: true });
+            });
+            // Tables with a frame of their own get some room inside it (SEP's cells sit right
+            // against the frame). A quotation that holds nothing but a table is a display, not
+            // a quote: it loses the quotation's left rule, which beside a framed table reads
+            // as a stray second line.
+            // Cell shading given as an old bgcolor (#CCCCCC, #EEEEEE…) becomes a tint of the text
+            // colour of matching strength, so the shading still reads on every background,
+            // dark ones included, and white cells simply take the page's background.
+            document.querySelectorAll('#aueditable [bgcolor]').forEach(el => {
+                const c = el.getAttribute('bgcolor').trim();
+                const probe = document.createElement('span');
+                probe.style.color = c;
+                document.body.appendChild(probe);
+                const m = window.getComputedStyle(probe).color.match(/\d+(\.\d+)?/g);
+                probe.remove();
+                if (!m) return;
+                const [r, g, b] = m.map(Number);
+                const dark = 1 - (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+                el.style.setProperty('background-color', dark < 0.03 ? 'transparent' : `color-mix(in srgb, var(--text) ${Math.min(40, Math.round(dark * 45))}%, transparent)`, 'important');
+            });
+            // A cell whose text opens with a non-breaking space ("&nbsp;If E …") would start its
+            // first line further in than the lines that wrap below it; the space is dropped.
+            document.querySelectorAll('#main-text td, #main-text th').forEach(td => {
+                const first = td.firstChild;
+                // (also when the space stands alone before an <em>: "&nbsp;<em>Weak Likelihood …")
+                if (first && first.nodeType === 3 && /^\s*\u00a0/.test(first.data)) first.data = first.data.replace(/^[\s\u00a0]+/, '');
+            });
+            document.querySelectorAll('#main-text table, #preamble table').forEach(t => {
+                const cs = window.getComputedStyle(t);
+                // (only an outer frame: a grid, whose cells have borders of their own, keeps the
+                // even spacing it already has)
+                const cell = t.querySelector('td, th');
+                const cellBorder = cell && parseFloat(window.getComputedStyle(cell).borderLeftWidth) > 0;
+                // (a grid whose cells have borders, with no spacing of its own, gets even room in
+                // every cell, so text doesn't touch the lines)
+                if (cellBorder && !t.hasAttribute('cellpadding') && !/cellpad/.test(t.className)) t.classList.add('sep-grid');
+                if (parseFloat(cs.borderLeftWidth) > 0 && cs.borderLeftStyle !== 'none' && !cellBorder) t.classList.add('sep-framed');
+                const bq = t.closest('blockquote');
+                // A table standing on its own in the text (not inside a quotation, list or another
+                // table, and not set to the full width) is centred too, like the displays.
+                if (!bq && !t.parentElement.closest('table, li, dd, #bibliography') && !/^100%$/.test(t.getAttribute('width') || '')) t.classList.add('sep-table-center');
+                if (bq && bq.closest('#main-text, #preamble') && !bq.classList.contains('sep-bq-display')) {
+                    // (a short caption above the table, like "NL: Sequent Calculus", still counts)
+                    // (text outside the quotation's tables, other than a short caption, makes it prose)
+                    const other = [...bq.childNodes].filter(n => !(n.nodeType === 1 && (n.matches('table') || n.querySelector('table'))) && (n.nodeType === 3 ? n.data.trim() : n.nodeType === 1 && n.textContent.trim()))
+                        .map(n => n.textContent).join(' ').replace(/\s+/g, ' ').trim();
+                    // A numbered statement laid out as a table, "(1.2) | Bayes' Theorem. …", is part of
+                    // the argument, not a display: it stays indented on the left, like the text it
+                    // belongs to, just without the quotation's rule.
+                    const labels = [...t.rows].map(r => r.cells[0] ? r.cells[0].textContent.replace(/[\s\u00a0]+/g, '') : '').filter(Boolean);
+                    // (a table whose first row has no label is a table with column headings, such as
+                    // two translations side by side, and stays a display)
+                    const firstLabel = t.rows.length && t.rows[0].cells[0] ? t.rows[0].cells[0].textContent.replace(/[\s\u00a0]+/g, '') : '';
+                    const numbered = t.rows.length && t.rows[0].cells.length >= 2 && firstLabel && labels.length && labels.every(l => /^\(?[A-Za-z]?\d+(\.\d+)*[a-z]?['′*]?\)?\.?$/.test(l) || /^\([A-Za-z0-9.′'*-]{1,8}\)$/.test(l));
+                    if (numbered) bq.classList.add('sep-bq-numbered');
+                    else if (!other || (other.length <= 80 && !/[a-z]{2,}[.!?](\s|$)/.test(other))) bq.classList.add('sep-bq-display');
+                }
+            });
+            // Figures set off on their own, in a quotation or a paragraph of their own (with at
+            // most a short caption), are centred displays as well.
+            document.querySelectorAll('#main-text blockquote:not(.sep-bq-display), #preamble blockquote:not(.sep-bq-display)').forEach(bq => {
+                if (!bq.querySelector('img, svg') || bq.querySelector('blockquote')) return;
+                const text = bq.textContent.replace(/\s+/g, ' ').trim();
+                if (text.length <= 80 && !/[a-z]{2,}[.!?](\s|$)/.test(text)) bq.classList.add('sep-bq-display');
+            });
+            document.querySelectorAll('#main-text p, #preamble p').forEach(p => {
+                if (p.closest('blockquote, td, li') || !p.querySelector('img, svg')) return;
+                if (!p.textContent.trim()) p.classList.add('sep-fig-block');
+            });
+            // A one-line formula set off on its own ("A,B ::= … | A ⊙ B | …") is a display
+            // too: short, no sentence in it, and mostly symbols rather than words.
+            document.querySelectorAll('#main-text blockquote:not(.sep-bq-display), #preamble blockquote:not(.sep-bq-display)').forEach(bq => {
+                if (bq.querySelector('blockquote, ul, ol, table, img')) return;
+                const text = bq.textContent.replace(/\s+/g, ' ').trim();
+                if (!text || text.length > 140 || /[a-z]{2,}[.!?](\s|$)/.test(text)) return;
+                const symbols = (text.match(/[=⊢⊣→←↔⇒⇐∧∨¬∀∃∈⊆⊂∪∩×∘⊙⊗⊕↓↑≤≥<>|:]/g) || []).length;
+                const words = (text.match(/\b[a-z]{4,}\b/g) || []).length;
+                const hasMath = !!bq.querySelector('.MathJax, .MathJax_Display, mjx-container, script[type^="math"]') || /\\[([]/.test(text);
+                if ((symbols >= 2 || hasMath) && words <= 2) bq.classList.add('sep-bq-display', 'sep-bq-formula');
             });
         }
 
@@ -4404,8 +5323,8 @@
                 case 'c': if (entryMode) toggleCite(); break;
                 case 'a': togglePanel(); break;
                 case '[': if (entryMode) toggleToc(); break;
-                case '-': if (entryMode) setSetting('size', Math.max(14, settings.size - 1)); break;
-                case '=': case '+': if (entryMode) setSetting('size', Math.min(26, settings.size + 1)); break;
+                case '-': if (entryMode) setSetting('size', Math.max(14, effectiveSize() - 1)); break;
+                case '=': case '+': if (entryMode) setSetting('size', Math.min(26, effectiveSize() + 1)); break;
             }
         });
 
@@ -4480,12 +5399,12 @@
                     // Measure before it opens (once open, the centring space has already shrunk).
                     summary.addEventListener('click', () => {
                         if (details.open) return;
-                        if (heroEl) heroEl.style.setProperty('margin-top', getComputedStyle(heroEl).marginTop, 'important');
-                        if (browseEl) browseEl.style.setProperty('margin-bottom', getComputedStyle(browseEl).marginBottom, 'important');
+                        if (heroEl) heroEl.style.setProperty('margin-top', window.getComputedStyle(heroEl).marginTop, 'important');
+                        if (browseEl) browseEl.style.setProperty('margin-bottom', window.getComputedStyle(browseEl).marginBottom, 'important');
                     });
                     details.addEventListener('toggle', () => {
                         if (details.open) {
-                            requestAnimationFrame(() => body.scrollIntoView({ block: 'nearest', behavior: reduceMotion.matches ? 'auto' : 'smooth' }));
+                            window.requestAnimationFrame(() => body.scrollIntoView({ block: 'nearest', behavior: reduceMotion.matches ? 'auto' : 'smooth' }));
                         } else {
                             if (heroEl) heroEl.style.removeProperty('margin-top');
                             if (browseEl) browseEl.style.removeProperty('margin-bottom');
@@ -4673,6 +5592,12 @@
                 const foot = document.getElementById('footer');
                 if (foot && box.contains(foot)) box.after(foot);
             }
+            // Formulas in result snippets arrive as raw TeX ("\(w\) \(y\)"), often cut off
+            // mid-formula. The search page has no maths renderer, so they're turned into plain
+            // readable text instead: symbols for common commands, sub- and superscripts, italics.
+            document.querySelectorAll('.result_snippet').forEach(sn => {
+                if (/\\[()[\]]/.test(sn.innerHTML)) sn.innerHTML = texToReadable(sn.innerHTML);
+            });
             // A bare "Search" heading is hidden over results (the field says it), but kept on the
             // tips page that SEP shows before any search.
             const showingTips = document.querySelector('.search_results .cap-label') && !document.querySelector('.result_listing');
@@ -4724,6 +5649,72 @@
             applySettings();
         }
 
+        // Some entries' HTML closes the main text too early (a stray </div>), so that later
+        // sections end up outside it: no contents entries, no citation links, no justified text
+        // for them. Everything between the main text and the end-matter sections (bibliography,
+        // tools, related entries…) is moved back inside.
+        function repairMainText() {
+            let mt = document.getElementById('main-text');
+            const au = document.getElementById('aueditable');
+            // (a supplement page has no main-text of its own: its text sits straight in the
+            // article, so it's gathered into one, minus any end matter)
+            if (!mt && au) {
+                mt = document.createElement('div');
+                mt.id = 'main-text';
+                [...au.childNodes].forEach(n => {
+                    if (n.nodeType === 1 && (n.tagName === 'H1' || (n.tagName === 'DIV' && n.id))) return;
+                    mt.appendChild(n);
+                });
+                const after = [...au.children].find(c => c.tagName === 'DIV' && c.id);
+                au.insertBefore(mt, after || null);
+            }
+            if (!mt || !mt.parentElement) return;
+            // A list of links to this page's own sections (a contents list written into the
+            // text) duplicates the contents column, so it's hidden.
+            mt.querySelectorAll('ul, ol').forEach(list => {
+                if (list.parentElement.closest('ul, ol')) return;
+                const links = [...list.querySelectorAll('a')];
+                if (links.length < 3) return;
+                const toHeadings = links.every(a => {
+                    const h = (a.getAttribute('href') || '').replace(/^\.\//, '');
+                    if (!h.startsWith('#') || h.length < 2) return false;
+                    const t = document.getElementById(decodeURIComponent(h.slice(1))) || document.getElementsByName(decodeURIComponent(h.slice(1)))[0];
+                    return t && (/^H[1-6]$/.test(t.tagName) || t.closest('h1, h2, h3, h4, h5, h6') || /^H[1-6]$/.test((t.nextElementSibling || {}).tagName || ''));
+                });
+                const linkText = links.map(a => a.textContent).join('').replace(/\s+/g, '');
+                if (toHeadings && list.textContent.replace(/\s+/g, '').length <= linkText.length + 4) list.classList.add('sep-inpage-toc');
+            });
+            const endMatter = /^(bibliography|academic-tools|other-internet-resources|related-entries|acknowledgments|article-copyright|sep-notes)$/i;
+            let n = mt.nextSibling;
+            while (n) {
+                if (n.nodeType === 1 && (endMatter.test(n.id || '') || (n.tagName === 'DIV' && n.id))) break;
+                const next = n.nextSibling;
+                mt.appendChild(n);
+                n = next;
+            }
+        }
+
+        // A supplement page (entries/x/supplement.html) cites works listed in the main entry's
+        // bibliography. That bibliography is fetched and kept, hidden, on this page, so its
+        // citations get reference cards too; clicking one opens the main entry's bibliography.
+        let borrowedBibURL = '';
+        function borrowBibliography() {
+            if (document.getElementById('bibliography') || !/\/entries\/[^/]+\/(?!index\.html?$)[^/]+\.html?$/i.test(location.pathname)) return Promise.resolve();
+            const main = location.origin + location.pathname.replace(/[^/]*$/, '');
+            return fetch(main).then(r => r.ok ? r.text() : Promise.reject()).then(html => {
+                const doc = new DOMParser().parseFromString(html, 'text/html');
+                const bib = doc.getElementById('bibliography');
+                if (!bib) return;
+                const copy = document.importNode(bib, true);
+                copy.hidden = true;
+                copy.classList.add('sep-borrowed-bib');
+                (document.getElementById('aueditable') || document.body).appendChild(copy);
+                borrowedBibURL = main;
+                const h1 = doc.querySelector('#aueditable h1, h1');
+                if (h1) copy.dataset.subject = h1.textContent.replace(/\s+/g, ' ').trim();
+            }).catch(() => {});
+        }
+
         async function init() {
             // Only entry pages get the reading layout; anything else (an error page,
             // an unusual supplement) gets the lighter site styling.
@@ -4732,6 +5723,7 @@
                 return;
             }
             entryMode = true;
+            repairMainText();
             // Build the reading layout straight away; notes.html arrives in parallel
             // and is slotted in when it does, instead of holding everything back.
             notesPromise = fetchNotes();
@@ -4753,16 +5745,22 @@
             applySettings();
             // Fetch the print face quietly in the background so it is ready when you print.
             const loadPrintFont = () => ensureFont(PRINT_FONT);
-            (window.requestIdleCallback || (fn => setTimeout(fn, 2500)))(loadPrintFont);
+            // (called through window: Firefox refuses it when the function is taken off window first)
+            (window.requestIdleCallback ? fn => window.requestIdleCallback(fn) : fn => setTimeout(fn, 2500))(loadPrintFont);
             window.addEventListener('beforeprint', loadPrintFont);
             // Hover cards and citation links: once, when the browser is idle.
             initTooltip();
             markFigures();
-            const idle = window.requestIdleCallback ? fn => requestIdleCallback(fn, { timeout: 300 }) : fn => setTimeout(fn, 50);
-            const bibReady = new Promise(resolve => idle(() => {
+            const idle = window.requestIdleCallback ? fn => window.requestIdleCallback(fn, { timeout: 300 }) : fn => setTimeout(fn, 50);
+            const bibReady = new Promise(resolve => idle(() => borrowBibliography().then(() => {
                 buildBibIndex();
+                document.querySelectorAll('#main-text a[href^="#"], #preamble a[href^="#"], #sep-notes a[href^="#"]').forEach(a => {
+                    const h = decodeURIComponent(a.getAttribute('href').slice(1));
+                    const t = h && (document.getElementById(h) || document.getElementsByName(h)[0]);
+                    if (t && !t.matches('h1, h2, h3, h4, #bibliography') && t.closest('#bibliography li, #bibliography p, #bibliography dd')) a.classList.add('sep-biblink');
+                });
                 linkCitations(['#main-text', '#preamble']).then(() => { scheduleMarginLayout(); resolve(); });
-            }));
+            })));
             notesPromise.then(hasNotes => {
                 hasNotesFlag = hasNotes;
                 if (hasNotes) {
@@ -4785,7 +5783,7 @@
         try { main(); } finally {
             document.documentElement.classList.add('sep-built');
             // Transitions back on once the restyled page has been drawn.
-            requestAnimationFrame(() => requestAnimationFrame(() => document.documentElement.classList.remove('sep-theme-switching')));
+            window.requestAnimationFrame(() => window.requestAnimationFrame(() => document.documentElement.classList.remove('sep-theme-switching')));
         }
     };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
