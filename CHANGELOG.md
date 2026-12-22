@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.5.2
+
+- **Highlights:** run evenly through formulas that are still loading (as in Social Choice Theory) and through plain subscripts; the page catches up once slow formulas finish
+- **Shortcut:** H opens your highlights list
+
 ## 3.5.1
 
 - **Typefaces:** highlights and selected text are the same, slimmer height in every typeface; in Spectral, Literata, Source Serif and others they were much taller bands than in Newsreader

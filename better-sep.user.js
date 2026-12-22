@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Better SEP
 // @namespace    http://tampermonkey.net/
-// @version      3.5.1
+// @version      3.5.2
 // @description  Better UI for Stanford Encyclopedia of Philosophy
 // @author       Ludwig Wittgenstein
 // @match        https://plato.stanford.edu/*
@@ -5111,7 +5111,9 @@
             const KEY = 'sep-hl:' + (pageEd ? pageEd + '/' : '') + slug, MAIN = 'sep-hl:' + slug;
             const roots = () => ['preamble', 'main-text'].map(id => document.getElementById(id)).filter(Boolean);
             if (!roots().length) return;
-            const MATH = 'mjx-container, .MathJax, .MathJax_CHTML, .mjx-chtml, .MathJax_SVG, sup';
+            // (formulas, including the quick stand-ins SEP's maths renderer shows before the finished
+            // ones, and raised or lowered marks and indices)
+            const MATH = 'mjx-container, .MathJax, .MathJax_CHTML, .mjx-chtml, .MathJax_SVG, .MathJax_Preview, sup, sub';
             const DARK = ':root:is([data-sep-theme="dusk"], [data-sep-theme="dark"], [data-sep-theme="black"])';
             const style = document.createElement('style');
             // (solid tints, mixed with the page, so overlaps can't show as seams; chosen so links keep
@@ -5153,6 +5155,16 @@
             // The page's text changes in the first seconds (formulas typeset, citations linked), so the
             // highlights are looked up again a few times then; nothing is done on pages without any.
             [1200, 3000, 6000, 10000, 19000].forEach(t => setTimeout(() => { if (shown.length || unplaced.length) draw(); }, t));
+            // (formulas can take longer on a slow connection: while there are highlights, the count of
+            // finished formulas is checked now and then for a minute, and the page redrawn when it changes)
+            const formulaCount = () => document.querySelectorAll('.MathJax_CHTML, .MathJax_SVG, mjx-container').length;
+            let lastCount = formulaCount(), checks = 0;
+            const poll = setInterval(() => {
+                if (++checks > 30) return clearInterval(poll);
+                if (!shown.length && !unplaced.length) return;
+                const c = formulaCount();
+                if (c !== lastCount) { lastCount = c; draw(); }
+            }, 2000);
             window.addEventListener('storage', e => { if (e.key === KEY || e.key === MAIN) draw(); });
 
             /* Formulas and footnote marks in a highlight. The browser paints highlights behind text,
@@ -5449,7 +5461,7 @@
                 // another panel, Esc belongs to that)
                 if (e.key === 'Escape') {
                     const a = document.activeElement, elsewhere = a && a !== document.body && !card.contains(a) && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
-                    if (!elsewhere) { hideBar(); if (editing) closeCard(); }
+                    if (!elsewhere) { hideBar(); if (editing) closeCard(); if (list.classList.contains('open')) toggleList(false); }
                     return;
                 }
                 if (!editing || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -5817,7 +5829,8 @@
                         ['Cite this entry', ['C']],
                         ['Smaller / larger text', ['−', '=']],
                         ...(hlSupported ? [
-                            ['Highlight selected text', ['1–8']]
+                            ['Highlight selected text', ['1–8']],
+                            ['Your highlights', ['H']]
                         ] : [])
                     ] : []),
                     ['Close', ['Esc']],
@@ -5998,6 +6011,7 @@
                 case 'd': toggleDark(); break;
                 case 't': goTop(); break;
                 case 'c': if (entryMode) toggleCite(); break;
+                case 'h': if (entryMode && window.sepToggleHighlights && document.querySelector('[data-act="highlights"]:not([hidden])')) window.sepToggleHighlights(); break;
                 case 'a': togglePanel(); break;
                 case '[': if (entryMode) toggleToc(); break;
                 case '-': if (entryMode) setSetting('size', Math.max(14, effectiveSize() - 1)); break;
