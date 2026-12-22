@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.5.1
+
+- **Typefaces:** highlights and selected text are the same, slimmer height in every typeface; in Spectral, Literata, Source Serif and others they were much taller bands than in Newsreader
+
 ## 3.5
 
 - **Highlights and notes:** select text in an entry and pick one of eight colours (or press 1–8); click a highlight to add a note or change its colour; on a selected highlight, Enter writes in its note and Delete removes it. Highlights are kept in your browser only
