@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.5
+
+- **Highlights and notes:** select text in an entry and pick one of eight colours (or press 1–8); click a highlight to add a note or change its colour; on a selected highlight, Enter writes in its note and Delete removes it. Highlights are kept in your browser only
+- **Revisions:** highlights are found again after an entry is revised, even when the passage has moved or been lightly reworded; one that can't be found stays in the list, with a link to the archived edition it was made in
+- **Highlights list:** the pencil button lists an entry's highlights by section, with a colour filter; click one to go to it. The copy button copies them, with their notes, as a Markdown outline
+- **Margin notes:** with margin notes on, your notes appear in the margin beside their highlights
+- **Formulas:** highlights run evenly through formulas, displayed equations, equation numbers and footnote marks
+- **Print:** highlights print as they look on a light background
+- **Fixes:** printing from a dark background no longer gives dark pages; one Esc now closes the search even with text in it; a selected author name no longer shows a stray underline
+
 ## 3.4.2.1
 
 - **Formulas:** displayed formulas no longer show a scrollbar underneath; only a formula wider than the column scrolls

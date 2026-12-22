@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Better SEP
 // @namespace    http://tampermonkey.net/
-// @version      3.4.2.1
+// @version      3.5
 // @description  Better UI for Stanford Encyclopedia of Philosophy
 // @author       Ludwig Wittgenstein
 // @match        https://plato.stanford.edu/*
@@ -155,6 +155,7 @@
         // Both glyphs are traced outlines at the same height, so their tops and bottoms line up:
         // "Aa" from Inter Medium, the opening quote from Source Serif 4 Semibold (both OFL).
         aa: '<svg class="sep-ico sep-ico-fill sep-ico-glyph" viewBox="0 0 2416 1515"><path d="M0 1490H247L380 1097H966L1103 1490H1350L810 0H530ZM445 907 528 661C565 547 611 392 669 179C728 390 773 542 813 661L899 907ZM1862 1515C2043 1515 2149 1424 2192 1337H2203V1490H2416V748C2416 425 2159 358 1979 358C1780 358 1592 436 1516 636L1723 690C1754 614 1836 537 1982 537C2122 537 2196 609 2196 733V739C2196 818 2111 817 1914 840C1703 864 1484 920 1484 1174C1484 1394 1649 1515 1862 1515ZM1911 1338C1788 1338 1700 1283 1700 1177C1700 1062 1802 1020 1926 1003C1994 994 2164 976 2197 944V1087C2197 1218 2090 1338 1911 1338Z"/></svg>',
+        highlighter: '<svg class="sep-ico" viewBox="0 0 24 24"><path d="M15.5 4.5l4 4L10 18H6v-4z"/><path d="M13 7l4 4"/><path d="M4 21h9"/></svg>',
         quote: '<svg class="sep-ico sep-ico-fill sep-ico-glyph" viewBox="0 0 375 284"><path d="M76 284Q58 284 43.0 276.5Q28 269 14 256Q0 224 0 184Q0 121 42.0 72.5Q84 24 149 0L165 40Q127 56 103.0 76.5Q79 97 66 126L101 147Q127 162 136.5 178.5Q146 195 146 214Q146 242 127.0 263.0Q108 284 76 284ZM286 284Q268 284 253.0 276.5Q238 269 224 256Q210 224 210 184Q210 121 252.0 72.5Q294 24 359 0L375 40Q337 56 313.0 76.5Q289 97 276 126L311 147Q337 162 346.5 178.5Q356 195 356 214Q356 242 337.0 263.0Q318 284 286 284Z"/></svg>',
         search: '<svg class="sep-ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg>',
         chevron: '<svg class="sep-ico" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>',
@@ -181,11 +182,14 @@
     // column doesn't jump sideways when notes.html arrives.
     let hasNotesFlag = null;
     let scheduleMarginLayout = () => {};
+    // Reader's notes on highlights that go in the margin beside SEP's own notes (when there are any).
+    let readerNotesOn = false;
+    let marginExtras = () => [];
 
     function updateRail() {
         const r = document.documentElement;
         const roomy = roomyQuery.matches;
-        const marginOn = roomy && hasNotesFlag !== false && settings.notes === 'margin';
+        const marginOn = roomy && (hasNotesFlag !== false || readerNotesOn) && settings.notes === 'margin';
         r.classList.toggle('sep-margin-on', marginOn);
         r.classList.toggle('sep-right-on', marginOn);
         scheduleMarginLayout();
@@ -397,6 +401,15 @@
             --shadow: ${t.dark ? '0 8px 32px rgba(0,0,0,0.55)' : '0 8px 30px rgba(0,0,0,0.13)'};
             color-scheme: ${t.dark ? 'dark' : 'light'};
         }`).join('') + `
+        /* (printing is always on white, whatever background is chosen on screen: from a dark one,
+           pages came out with a dark background around the text) */
+        @media print {
+            :root[data-sep-theme] {
+                --bg: #ffffff; --bg-toc: #f5f4f1; --text: #1b1b1b; --text-secondary: #444444; --text-muted: #757575;
+                --link: #2557c7; --border: #e3e1dc; color-scheme: light;
+            }
+            :root[data-sep-theme], :root[data-sep-theme] body { background: #ffffff !important; }
+        }` + `
         /* Light text on a dark background looks heavier and fuzzier on macOS; grayscale
            smoothing draws it at its true weight (the same thing Apple's own dark UI does). */
         ${Object.keys(THEMES).filter(k => THEMES[k].dark).map(k => `:root[data-sep-theme="${k}"] body`).join(', ')} {
@@ -1529,6 +1542,10 @@
         }
         .sep-mnote { position: absolute; left: 0; right: 0; padding-left: 12px; border-left: 1px solid var(--border); text-align: left; hyphens: auto; -webkit-hyphens: auto; transition: border-color .15s, color .15s; }
         .sep-mnote.active { border-left-color: var(--text); color: var(--text); }
+        /* a reader's note: the highlight's colour down its side, in the text colour, and clickable */
+        .sep-mnote.sep-mnote-reader { border-left: 2.5px solid var(--sw); padding-left: 11px; color: var(--text); cursor: pointer; white-space: pre-wrap;
+            display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
+        .sep-mnote.sep-mnote-reader.active, .sep-mnote.sep-mnote-reader:hover { border-left-color: var(--sw); color: var(--text); background: color-mix(in srgb, var(--sw) 10%, transparent); }
         .sep-mnote-num { font-weight: 600; color: var(--text); margin-right: 4px; }
         .sep-mnote.clamped .sep-mnote-body { max-height: 8.5em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 55%, transparent); mask-image: linear-gradient(#000 55%, transparent); }
         .sep-mnote-more { display: none; margin-top: 2px; padding: 0; font-size: 12px; }
@@ -1604,11 +1621,12 @@
         /* Author names that link to the author's page: in the name's own colour, rather than
            link blue in the title block, plain at rest; pointed at, a faint underline appears. */
         #sep-header .sep-byline .authors a, .sep-byline .authors a {
-            color: var(--text) !important; text-decoration: underline !important; text-decoration-thickness: 1px !important;
-            text-decoration-color: transparent !important; text-underline-offset: 0.22em; transition: text-decoration-color .15s;
+            /* (no underline at all at rest, rather than a transparent one: selected text paints its
+               underlines in the selection's colour, so a hidden one showed up dark) */
+            color: var(--text) !important; text-decoration: none !important; text-decoration-thickness: 1px !important; text-underline-offset: 0.22em;
         }
         :root.sep-sans .sep-byline .authors { font-variant-caps: normal; letter-spacing: 0; font-size: 1em; font-weight: 500; }
-        #sep-header .sep-byline .authors a:hover, .sep-byline .authors a:hover { color: var(--text) !important; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent) !important; }
+        #sep-header .sep-byline .authors a:hover, .sep-byline .authors a:hover { color: var(--text) !important; text-decoration: underline !important; text-decoration-thickness: 1px !important; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent) !important; }
         /* The dates are reference information, not part of the title: small, upright, in the
            interface type, so they sit quietly under the authors instead of competing with them. */
         .sep-byline .dates { margin-top: 0.55em; font: 400 12.5px/1.5 var(--ui); letter-spacing: 0.01em; color: var(--text-muted); }
@@ -1831,6 +1849,75 @@
         }
         #sep-back-top { position: fixed; bottom: 20px; right: 20px; width: 42px; height: 42px; border: 1px solid var(--border); border-radius: 50%; background: var(--bg); color: var(--text); cursor: pointer; display: none; align-items: center; justify-content: center; box-shadow: var(--shadow); z-index: 9999; }
         /* Cite popover: same surface, head and segmented control as the Appearance panel */
+        /* Highlights: the colour bar, the card for one highlight, the entry's list, and the bands
+           behind formulas and footnote marks in a highlight (colours for the highlights themselves
+           are set where the highlights are drawn) */
+        #sep-hl-bar, #sep-hl-edit { position: fixed; left: 0; top: 0; will-change: transform; z-index: 10002; display: none; font-family: var(--ui);
+            background: var(--bg); border: 1px solid var(--border); border-radius: 999px; box-shadow: 0 6px 22px rgba(0, 0, 0, 0.16), 0 1px 4px rgba(0, 0, 0, 0.10); }
+        #sep-hl-bar.show { display: flex; gap: 3px; padding: 3px 8px; }
+        #sep-hl-edit { border-radius: 14px; }
+        #sep-hl-edit.show { display: block; width: max-content; padding: 3px 8px 6px; }
+        .sep-hl-edit-row { display: flex; justify-content: center; gap: 3px; }
+        .sep-hl-swatch, .sep-hl-filter { padding: 0; border: none; border-radius: 50%; cursor: pointer; background: transparent; display: inline-grid; place-items: center; }
+        .sep-hl-swatch { width: 28px; height: 28px; }
+        .sep-hl-filter { width: 20px; height: 20px; }
+        :is(.sep-hl-swatch, .sep-hl-filter)::before, :is(.sep-hl-swatch, .sep-hl-filter)::after { content: ""; grid-area: 1 / 1; border-radius: 50%; box-sizing: border-box; }
+        .sep-hl-swatch::before { width: 16px; height: 16px; background: var(--sw); }
+        .sep-hl-swatch::after { width: 24px; height: 24px; border: 2px solid var(--sw); opacity: 0; }
+        .sep-hl-filter::before { width: 10px; height: 10px; background: var(--sw); }
+        .sep-hl-filter::after { width: 16px; height: 16px; border: 1.5px solid var(--sw); opacity: 0; }
+        :is(.sep-hl-swatch, .sep-hl-filter):is(:hover, .on)::after { opacity: 1; }
+        .sep-hl-swatch:focus-visible { outline: 2px solid var(--link); }
+        /* (the note in a soft grey box: the highlight is selected and Delete removes it; a plain field
+           while writing) */
+        #sep-hl-edit textarea, #sep-hl-edit textarea:focus { display: block; width: 100%; min-width: 0; box-sizing: border-box; margin: 6px 0 4px; padding: 8px 10px;
+            font: 13.5px/1.45 var(--ui); color: var(--text) !important; background: var(--bg-toc) !important; border: none !important; border-radius: 8px !important;
+            resize: none; outline: none !important; box-shadow: none !important; }
+        #sep-hl-edit textarea:is(:focus, :placeholder-shown) { background: transparent !important; }
+        #sep-hl-edit textarea::placeholder { color: var(--text-muted); }
+        .sep-hl-hint { margin: 2px; font-size: 12px; color: var(--text-muted); }
+        #sep-hl-list { display: none; position: fixed; width: 360px; z-index: 10001; max-height: calc(100vh - 80px); overflow-y: auto; box-sizing: border-box;
+            font: 13px var(--ui); color: var(--text-secondary); background: var(--bg); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow); padding: 14px 16px 10px; }
+        #sep-hl-list.open { display: block; }
+        .sep-hl-list-head { align-items: center; gap: 8px; margin-bottom: 4px; }
+        .sep-hl-list-head strong { margin-right: auto; }
+        .sep-hl-count { font-weight: 500; color: var(--text-muted); margin-left: 4px; }
+        .sep-hl-filters { display: inline-flex; gap: 2px; }
+        .sep-hl-icon { width: 26px; height: 26px; padding: 0; border: none; border-radius: 6px; background: none; color: var(--text-muted); cursor: pointer; display: inline-grid; place-items: center; }
+        .sep-hl-icon:hover { color: var(--text); background: var(--bg-toc); }
+        .sep-hl-icon .sep-ico { width: 15px; height: 15px; }
+        .sep-hl-section { margin: 12px 0 3px; font-size: 11.5px; font-weight: 600; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .sep-hl-item { padding: 5px 8px; margin: 0 -8px; border-radius: 8px; cursor: pointer; }
+        .sep-hl-item:hover { background: var(--bg-toc); }
+        .sep-hl-item.gone { cursor: default; }
+        .sep-hl-quote, .sep-hl-note { line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+        .sep-hl-quote { font-size: 13.5px; color: var(--text); border-left: 2.5px solid var(--sw); padding-left: 10px; }
+        .sep-hl-item.gone .sep-hl-quote { color: var(--text-muted); border-left-color: color-mix(in srgb, var(--sw) 40%, transparent); }
+        .sep-hl-note, .sep-hl-status { margin-top: 3px; padding-left: 12.5px; }
+        .sep-hl-note { white-space: pre-wrap; }
+        .sep-hl-status { display: block; font-size: 12px; color: var(--text-muted); }
+        .sep-tool[hidden] { display: none !important; }
+        /* (a folded corner on a highlight that has a note) */
+        .sep-hl-markhost { position: relative; }
+        .sep-hl-notemark { position: absolute; z-index: 1; pointer-events: none; width: 0; height: 0; margin: -2px 0 0 -2px; border-style: solid; border-width: 11px 11px 0 0;
+            border-color: color-mix(in srgb, var(--sw) 55%, var(--text)) transparent transparent transparent; border-radius: 2px 0 0 0; }
+        @media print { .sep-hl-notemark { display: none; } }
+        .sep-tool[data-act="highlights"][aria-expanded="true"] { background: var(--active-bg); color: var(--text); }
+        /* (the band behind a formula or mark: a layer of its own, so it can be the line's height even
+           when the formula is shorter (α) or taller; it reaches into a space beside it, never over a
+           letter or comma) */
+        #aueditable .sep-hl-math { --hlc: color-mix(in srgb, var(--sw) 42%, var(--bg)); position: relative; isolation: isolate;
+            padding-left: var(--pl, 0px) !important; margin-left: calc(-1 * var(--pl, 0px)) !important;
+            padding-right: var(--pr, 0px) !important; margin-right: calc(-1 * var(--pr, 0px)) !important; }
+        #aueditable .sep-hl-math.sep-hl-math-sel { --hlc: color-mix(in srgb, var(--sw) 55%, var(--bg)); }
+        #aueditable .sep-hl-math::before { content: ""; position: absolute; left: 0; right: 0; z-index: -1; pointer-events: none;
+            top: var(--bt, calc(50% - 0.6em)); height: var(--bh, 1.2em); background: var(--hlc); }
+        #aueditable .sep-hl-math-block { padding: 0 !important; margin-left: 0 !important; margin-right: 0 !important; }
+        #aueditable .sep-hl-math-block::before { left: var(--bl, 0px); right: auto; width: var(--bw, 100%); border-radius: 3px; }
+        #aueditable .sep-hl-math-label { display: inline-block; padding: 0 0.15em !important; margin: 0 -0.15em !important; }
+        #aueditable .sep-hl-math-label::before { top: 0; height: 100%; border-radius: 3px; }
+        #aueditable :is(.MathJax_CHTML, .mjx-chtml, mjx-container):focus:not(:focus-visible) { outline: none !important; }
+        @media print { #sep-hl-bar, #sep-hl-edit, #sep-hl-list { display: none !important; } #aueditable .sep-hl-math::before { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
         #sep-cite {
             display: none; position: fixed; width: 420px; z-index: 10001;
             max-height: calc(100vh - 80px); overflow-y: auto; box-sizing: border-box;
@@ -2855,12 +2942,14 @@
             t.className = 'sep-tools';
             t.innerHTML =
                 `<button type="button" class="sep-tool" data-act="appearance" title="Appearance (A)" aria-label="Appearance" aria-expanded="false">${ICONS.aa}</button>` +
+                (withCite && hlSupported ? `<button type="button" class="sep-tool" data-act="highlights" title="Highlights" aria-label="Highlights" aria-expanded="false" hidden>${ICONS.highlighter}</button>` : '') +
                 (withCite ? `<button type="button" class="sep-tool" data-act="cite" title="Cite this entry (C)" aria-label="Cite this entry" aria-expanded="false">${ICONS.quote}</button>` : '');
             t.addEventListener('click', e => {
                 const b = e.target.closest('[data-act]');
                 if (!b) return;
                 if (b.dataset.act === 'cite') toggleCite(b);
                 else if (b.dataset.act === 'appearance') togglePanel(b);
+                else if (b.dataset.act === 'highlights' && window.sepToggleHighlights) window.sepToggleHighlights(b);
             });
             return t;
         }
@@ -3282,9 +3371,9 @@
                     if (el && !el.classList.contains('sep-sg-search')) { e.preventDefault(); location.href = el.href; }
                     else { e.preventDefault(); if (input.value.trim()) submitFull(); }
                 } else if (e.key === 'Escape') {
+                    // (one Esc closes the search, suggestions and all, whether or not it has text in it)
                     e.preventDefault();
-                    if (box.classList.contains('open')) open(false);
-                    else { input.blur(); closeFloat(); }
+                    open(false); input.blur(); closeFloat();
                 }
             });
             // Keep focus in the field while clicking a suggestion.
@@ -3608,7 +3697,7 @@
 
         function initMarginNotes() {
             const content = document.getElementById('content');
-            if (!content || !hasNotesFlag) return;
+            if (!content || document.getElementById('sep-margin')) return;
 
             const margin = document.createElement('aside');
             margin.id = 'sep-margin';
@@ -3617,7 +3706,7 @@
 
             const items = [];
             const seen = new Set();
-            document.querySelectorAll('#preamble sup a, #main-text sup a').forEach(ref => {
+            if (hasNotesFlag) document.querySelectorAll('#preamble sup a, #main-text sup a').forEach(ref => {
                 const m = (ref.getAttribute('href') || '').match(/#note-?(\d+)/);
                 if (!m || !notesData[m[1]] || seen.has(m[1])) return;
                 seen.add(m[1]);
@@ -3662,8 +3751,11 @@
                 }
                 const base = margin.getBoundingClientRect().top;
                 let next = 0;
-                items.forEach(({ ref, note }) => {
-                    const want = ref.getBoundingClientRect().top - base - 2;
+                // SEP's notes and the reader's notes, each beside its place in the text, in order
+                const all = items.map(({ ref, note }) => ({ note, want: ref.getBoundingClientRect().top - base - 2 }))
+                    .concat(marginExtras().map(x => ({ note: x.note, want: x.top() - base - 2 })))
+                    .sort((a, b) => a.want - b.want);
+                all.forEach(({ note, want }) => {
                     const top = Math.max(want, next);
                     note.style.top = top + 'px';
                     next = top + note.offsetHeight + 14;
@@ -4876,6 +4968,584 @@
             return out.replace(/\s+/g, ' ').replace(/<i>\s*<\/i>/g, '').trim();
         }
 
+        /* ---------- Highlights and notes ----------
+           Select text in an entry and pick a colour (or press 1-8); click a highlight for its note.
+           Kept in this browser only (localStorage on SEP), one record per entry, written whole.
+
+           Revisions: each highlight keeps its text, 64 characters either side, its position, its
+           section and the edition it was made in, and that record is never rewritten. On each visit
+           it's looked up afresh (same place; the same text elsewhere, its surroundings deciding;
+           the same text with spacing, quotes and dashes ignored; its surroundings with slightly
+           reworded text between). Only an unambiguous match is shown; one that can't be found stays
+           in the list with a link to the archived edition it was made in. */
+        const HL_COLORS = [['Yellow', '#ffd400'], ['Red', '#ff6666'], ['Green', '#5fb236'], ['Blue', '#2ea8e5'],
+            ['Purple', '#a28ae5'], ['Magenta', '#e56eee'], ['Orange', '#f19837'], ['Grey', '#aaaaaa']];
+        const hlSupported = !!(window.CSS && CSS.highlights && window.Highlight);
+        const hlReadable = t => (t || '').replace(/\s+/g, ' ').trim().replace(/^(\d+(?:\.\d+)*\.?)(?=\p{Lu})/u, '$1 ');
+        // the SEP edition current on a date (editions begin around the 21st of Mar, Jun, Sep and Dec)
+        const hlEdition = (d = new Date()) => {
+            const m = d.getMonth() + (d.getDate() >= 21 ? 1 : 0), y = d.getFullYear();
+            return m < 3 ? `win${y - 1}` : m < 6 ? `spr${y}` : m < 9 ? `sum${y}` : m < 12 ? `fall${y}` : `win${y}`;
+        };
+        const hlEditionName = c => { const m = /^(spr|sum|fall|win)(\d{4})$/.exec(c || ''); return m ? `${{ spr: 'Spring', sum: 'Summer', fall: 'Fall', win: 'Winter' }[m[1]]} ${m[2]}` : ''; };
+
+        // One entry's record. One that can't be read is set aside under another name, never overwritten.
+        function hlRead(key) {
+            let raw = null;
+            try { raw = localStorage.getItem(key); } catch (e) { return { items: [] }; }
+            if (!raw) return { items: [] };
+            try { const d = JSON.parse(raw); if (d && Array.isArray(d.items)) return d; } catch (e) {}
+            try { localStorage.setItem(`sep-hl-unreadable:${key}:${Date.now()}`, raw); localStorage.removeItem(key); } catch (e) {}
+            return { items: [] };
+        }
+        function hlMutate(key, fn) {
+            const d = hlRead(key);                      // (read afresh: another tab may have saved since)
+            fn(d);
+            try { localStorage.setItem(key, JSON.stringify({ format: 'better-sep-highlights', v: 1, items: d.items })); return true; } catch (e) { return false; }
+        }
+
+        // The article's text as one string, with the map back to its text nodes.
+        function hlModel(roots) {
+            const segs = [], index = new Map();
+            let text = '';
+            const skip = 'script, style, mjx-assistive-mml, .MJX_Assistive_MathML, .MathJax_Preview, [data-sep-ui]';
+            roots.forEach(root => {
+                const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, n => n.parentElement.closest(skip) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT);
+                for (let n = w.nextNode(); n; n = w.nextNode()) { index.set(n, segs.length); segs.push({ node: n, start: text.length }); text += n.data; }
+                text += '\n';
+            });
+            return { text, segs, index };
+        }
+        // a point in the page → a position in the text (an element boundary: the nearest text after
+        // it, or for an end, before it, skipping text that isn't the article's, like formula source)
+        function hlOffset(m, node, off, atEnd) {
+            const at = n => m.segs[m.index.get(n)].start;
+            if (node.nodeType === 3) return m.index.has(node) ? at(node) + Math.min(off, node.data.length) : null;
+            const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+            const deepest = n => { while (n.lastChild) n = n.lastChild; return n; };
+            if (!atEnd) {
+                const child = node.childNodes[off];
+                w.currentNode = child || deepest(node);
+                if (child && m.index.has(child)) return at(child);
+                for (let n = w.nextNode(); n; n = w.nextNode()) if (m.index.has(n)) return at(n);
+                return null;
+            }
+            w.currentNode = off ? deepest(node.childNodes[off - 1]) : node;
+            for (let n = w.currentNode; n; n = w.previousNode()) {
+                if (m.index.has(n) && (off || node.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_PRECEDING)) return at(n) + n.data.length;
+            }
+            return null;
+        }
+        // a position in the text → a range in the page
+        function hlRange(m, start, end) {
+            const point = (pos, isEnd) => {
+                let lo = 0, hi = m.segs.length - 1, f = -1;
+                while (lo <= hi) { const mid = (lo + hi) >> 1; if (m.segs[mid].start <= pos) { f = mid; lo = mid + 1; } else hi = mid - 1; }
+                if (f < 0) return null;
+                if (isEnd && f > 0 && pos === m.segs[f].start) f--;          // (an end belongs to the node before)
+                const s = m.segs[f];
+                return [s.node, Math.min(pos - s.start, s.node.data.length)];
+            };
+            const a = point(start), b = point(end, true);
+            if (!a || !b) return null;
+            try { const r = document.createRange(); r.setStart(...a); r.setEnd(...b); return r.collapsed ? null : r; } catch (e) { return null; }
+        }
+
+        // Finding a saved highlight in the text as it is now.
+        const HL_EQUIV = { '‘': "'", '’': "'", '‚': "'", '′': "'", '“': '"', '”': '"', '„': '"', '″': '"', '‐': '-', '‑': '-', '‒': '-', '–': '-', '—': '-', '−': '-' };
+        function hlNormal(s) {
+            let t = ''; const map = [];
+            for (let i = 0; i < s.length; i++) if (!/\s/.test(s[i])) { t += HL_EQUIV[s[i]] || s[i]; map.push(i); }
+            return { text: t, map };
+        }
+        const commonEnd = (a, b) => { let n = 0; while (n < a.length && n < b.length && a[a.length - 1 - n] === b[b.length - 1 - n]) n++; return n; };
+        const commonStart = (a, b) => { let n = 0; while (n < a.length && n < b.length && a[n] === b[n]) n++; return n; };
+        // the best of several places, or none if two are equally good
+        function hlBest(c) {
+            c.sort((x, y) => y.ctx - x.ctx || x.dist - y.dist);
+            return c[1] && c[1].ctx === c[0].ctx && c[1].dist === c[0].dist ? null : c[0] || null;
+        }
+        function hlAnchor(text, item) {
+            const { exact, prefix, suffix } = item.quote, pos = (item.pos || {}).start ?? -1;
+            const search = (hay, needle, pre, suf, back) => {
+                const c = [];
+                for (let i = needle ? hay.indexOf(needle) : -1; i >= 0; i = hay.indexOf(needle, i + 1)) {
+                    const r = back(i, i + needle.length);
+                    if (r) c.push({ ...r, ctx: commonEnd(pre, hay.slice(Math.max(0, i - pre.length), i)) + commonStart(suf, hay.slice(i + needle.length, i + needle.length + suf.length)), dist: Math.abs(r.start - pos) });
+                }
+                return c;
+            };
+            // 1-2. the same text, at its place or elsewhere
+            const c2 = search(text, exact, prefix, suffix, (s, e) => ({ start: s, end: e }));
+            const two = hlBest(c2);
+            if (two) return { start: two.start, end: two.end, approx: false };
+            if (c2.length > 1) return null;
+            // 3. spacing, quote marks and dashes ignored
+            const N = hlNormal(text), ne = hlNormal(exact).text, np = hlNormal(prefix).text, ns = hlNormal(suffix).text;
+            const back = (s, e) => N.map[s] === undefined || N.map[e - 1] === undefined ? null : { start: N.map[s], end: N.map[e - 1] + 1 };
+            const c3 = search(N.text, ne, np, ns, back);
+            const three = hlBest(c3);
+            if (three) return { start: three.start, end: three.end, approx: true };
+            if (c3.length > 1) return null;
+            // 4. its surroundings intact, slightly reworded text between them
+            const pre = np.slice(-24), suf = ns.slice(0, 24), slack = Math.max(2, Math.ceil(ne.length * 0.25));
+            if (pre.length < 8 || suf.length < 8 || !ne) return null;
+            const c4 = [];
+            for (let i = N.text.indexOf(pre); i >= 0; i = N.text.indexOf(pre, i + 1)) {
+                const s = i + pre.length, j = N.text.indexOf(suf, s);
+                if (j > s && Math.abs(j - s - ne.length) <= slack) { const r = back(s, j); if (r) c4.push({ ...r, ctx: 0, dist: Math.abs(r.start - pos) }); }
+            }
+            const four = hlBest(c4);
+            return four ? { start: four.start, end: four.end, approx: true } : null;
+        }
+
+        function initHighlights() {
+            const m0 = location.pathname.match(/^(?:\/archives\/([a-z]+\d{4}))?\/entries\/([^/]+)\/(?:index\.html?)?$/i);
+            // (not on phones: selecting text there belongs to the phone's own menu)
+            if (!m0 || !hlSupported || document.getElementById('sep-hl-bar') || mq('screen and (max-width: 600px) and (pointer: coarse)').matches) return;
+            const pageEd = (m0[1] || '').toLowerCase(), slug = m0[2];
+            const KEY = 'sep-hl:' + (pageEd ? pageEd + '/' : '') + slug, MAIN = 'sep-hl:' + slug;
+            const roots = () => ['preamble', 'main-text'].map(id => document.getElementById(id)).filter(Boolean);
+            if (!roots().length) return;
+            const MATH = 'mjx-container, .MathJax, .MathJax_CHTML, .mjx-chtml, .MathJax_SVG, sup';
+            const DARK = ':root:is([data-sep-theme="dusk"], [data-sep-theme="dark"], [data-sep-theme="black"])';
+            const style = document.createElement('style');
+            // (solid tints, mixed with the page, so overlaps can't show as seams; chosen so links keep
+            // their contrast on every colour; on dark pages a quiet tint and the colour as a line)
+            style.textContent = HL_COLORS.map(([, c], i) => `
+                ::highlight(sep-hl-${i + 1}) { background-color: color-mix(in srgb, ${c} 42%, var(--bg)); }
+                ::highlight(sep-hl-sel-${i + 1}) { background-color: color-mix(in srgb, ${c} 55%, var(--bg)); }
+                @media screen { ${DARK} ::highlight(sep-hl-${i + 1}) { background-color: color-mix(in srgb, ${c} 22%, var(--bg)); text-decoration: underline 2px ${c}; text-underline-offset: 0.28em; text-decoration-skip-ink: none; }
+                ${DARK} ::highlight(sep-hl-sel-${i + 1}) { background-color: color-mix(in srgb, ${c} 34%, var(--bg)); } }`).join('') + `
+                @media screen {
+                ${DARK} #aueditable .sep-hl-math { --hlc: color-mix(in srgb, var(--sw) 22%, var(--bg)); }
+                ${DARK} #aueditable .sep-hl-math.sep-hl-math-sel { --hlc: color-mix(in srgb, var(--sw) 34%, var(--bg)); }
+                ${DARK} #aueditable .sep-hl-math::before { box-shadow: inset 0 -2px 0 var(--sw); } }`;
+            document.head.appendChild(style);
+
+            let shown = [], unplaced = [];              // [{ item, home, range, approx }] / [{ item, home }]
+            const records = () => hlRead(KEY).items.map(item => ({ item, home: KEY }))
+                // (an archived page also shows what was made in its edition on the live entry)
+                .concat(pageEd ? hlRead(MAIN).items.filter(it => it.edition && it.edition.code === pageEd).map(item => ({ item, home: MAIN })) : []);
+
+            function draw() {
+                const model = hlModel(roots());
+                shown = []; unplaced = [];
+                records().forEach(rec => {
+                    const at = hlAnchor(model.text, rec.item), range = at && hlRange(model, at.start, at.end);
+                    if (range) shown.push({ ...rec, range, approx: at.approx }); else unplaced.push(rec);
+                });
+                marks();
+                for (let i = 1; i <= 8; i++) {
+                    const rs = shown.filter(s => (s.item.color || 1) === i).flatMap(s => outsideMarks(s.range));
+                    if (rs.length) CSS.highlights.set(`sep-hl-${i}`, new Highlight(...rs)); else CSS.highlights.delete(`sep-hl-${i}`);
+                }
+                if (editing) { const cur = shown.find(x => x.item.id === editing.item.id); if (cur) { editing = cur; select(cur); } else closeCard(); }
+                marginNotes();
+                noteMarks();
+                renderList();
+                document.querySelectorAll('[data-act="highlights"]').forEach(b => { b.hidden = !shown.length && !unplaced.length; });
+            }
+            // The page's text changes in the first seconds (formulas typeset, citations linked), so the
+            // highlights are looked up again a few times then; nothing is done on pages without any.
+            [1200, 3000, 6000, 10000, 19000].forEach(t => setTimeout(() => { if (shown.length || unplaced.length) draw(); }, t));
+            window.addEventListener('storage', e => { if (e.key === KEY || e.key === MAIN) draw(); });
+
+            /* Formulas and footnote marks in a highlight. The browser paints highlights behind text,
+               and these are boxes rather than text (or small, raised text), so they came out as broken
+               patches; instead each gets a band of its own, the height of the words' highlight on its
+               line. A formula on its own line gets a band over its symbols, and its number one of its
+               own, each only if the highlight takes it in. */
+            let marked = new Map();                     // element → band kind ('inline' | 'block' | 'label')
+            const labelOf = el => el.querySelector('[id^="mjx-eqn-"], .mjx-label');
+            const isBlock = el => getComputedStyle(el).display === 'block';
+            function setVars(el, vars) { Object.entries(vars).forEach(([k, v]) => { if (el.style.getPropertyValue(k) !== v) el.style.setProperty(k, v); }); }
+            // the text letter next to an element on its line (dir -1 before, +1 after)
+            function neighbour(el, dir) {
+                const w = document.createTreeWalker(el.closest('p, li, td, blockquote, dd, div') || el.parentElement, NodeFilter.SHOW_TEXT);
+                w.currentNode = el;
+                for (let n = dir < 0 ? w.previousNode() : w.nextNode(); n; n = dir < 0 ? w.previousNode() : w.nextNode()) {
+                    if (el.contains(n) || n.parentElement.closest(MATH + ', script, .MJX_Assistive_MathML, .MathJax_Preview')) continue;
+                    const i = dir < 0 ? n.data.search(/\S\s*$/) : n.data.search(/\S/);
+                    if (i < 0) { if (n.data.length) return { space: true }; continue; }
+                    const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1);
+                    const rects = r.getClientRects();
+                    return { rect: rects[dir < 0 ? rects.length - 1 : 0], space: dir < 0 ? i < n.data.length - 1 : i > 0 };
+                }
+                return {};
+            }
+            function bandInline(el) {
+                const box = el.getBoundingClientRect(), before = neighbour(el, -1), after = neighbour(el, 1);
+                const ref = [before.rect, after.rect].find(q => q && q.bottom > box.top && q.top < box.bottom);
+                setVars(el, { '--pl': before.space ? '0.14em' : '0px', '--pr': after.space ? '0.14em' : '0px' });
+                if (ref) setVars(el, { '--bt': Math.round(ref.top - box.top) + 'px', '--bh': Math.round(ref.height) + 'px' });
+            }
+            function symbols(el) {
+                const label = labelOf(el);
+                const rs = [...el.querySelectorAll('.mjx-char, mjx-c')].filter(c => !(label && label.contains(c))).map(c => c.getBoundingClientRect()).filter(r => r.width);
+                return rs.length ? { left: Math.min(...rs.map(r => r.left)), right: Math.max(...rs.map(r => r.right)), top: Math.min(...rs.map(r => r.top)), bottom: Math.max(...rs.map(r => r.bottom)) } : null;
+            }
+            function bandBlock(el) {
+                const box = el.getBoundingClientRect(), q = symbols(el);
+                if (q) setVars(el, { '--bl': Math.round(q.left - box.left - 8) + 'px', '--bw': Math.round(q.right - q.left + 16) + 'px', '--bt': Math.round(q.top - box.top - 4) + 'px', '--bh': Math.round(q.bottom - q.top + 8) + 'px' });
+            }
+            // the formulas and marks a range touches
+            function mathIn(range) {
+                let scope = range.commonAncestorContainer;
+                if (scope.nodeType !== 1) scope = scope.parentElement;
+                if (!scope.matches('#preamble, #main-text')) scope = scope.closest('p, li, blockquote, td, dd, div') || scope;
+                return [...scope.querySelectorAll(MATH)].concat(scope.matches(MATH) ? [scope] : []).filter(el => !el.parentElement.closest(MATH) && range.intersectsNode(el));
+            }
+            function marks() {
+                const want = new Map();                 // element → [kind, colour]
+                shown.forEach(s => {
+                    const c = HL_COLORS[(s.item.color || 1) - 1][1];
+                    mathIn(s.range).forEach(el => {
+                        if (!isBlock(el)) return want.set(el, ['inline', c]);
+                        const label = labelOf(el), inner = label && (label.querySelector('.mjx-mtext, .mjx-mrow') || label);
+                        if (label && s.range.intersectsNode(label)) want.set(inner, ['label', c]);
+                        if (!label || [...el.querySelectorAll('.mjx-char, mjx-c')].some(ch => !label.contains(ch) && s.range.intersectsNode(ch))) want.set(el, ['block', c]);
+                    });
+                });
+                // (only what changes is touched, so nothing is laid out again for nothing)
+                marked.forEach((kind, el) => { if (!want.has(el)) { el.classList.remove('sep-hl-math', 'sep-hl-math-sel', 'sep-hl-math-block', 'sep-hl-math-label'); ['--sw', '--bt', '--bh', '--pl', '--pr', '--bl', '--bw'].forEach(v => el.style.removeProperty(v)); } });
+                want.forEach(([kind, c], el) => {
+                    setVars(el, { '--sw': c });
+                    el.classList.add('sep-hl-math');
+                    if (kind === 'block') { el.classList.add('sep-hl-math-block'); bandBlock(el); }
+                    else if (kind === 'label') el.classList.add('sep-hl-math-label');
+                    else bandInline(el);
+                });
+                marked = new Map([...want].map(([el, [kind]]) => [el, kind]));
+            }
+            // a highlight's range without the formulas and marks in it (they have their bands)
+            function outsideMarks(range) {
+                const inside = mathIn(range);
+                const parts = []; let cur = range.cloneRange();
+                inside.forEach(el => {
+                    const before = cur.cloneRange(); before.setEndBefore(el);
+                    if (!before.collapsed && before.toString()) parts.push(before);
+                    cur.setStartAfter(el);
+                });
+                if (!cur.collapsed && cur.toString()) parts.push(cur);
+                return inside.length ? parts : [range];
+            }
+
+            // ---- a highlight with a note shows a small folded corner at its start, as Zotero marks
+            // them (not when the notes are out in the margin anyway) ----
+            // (each corner sits inside the paragraph it marks, so it moves with the text when the
+            // layout shifts, as when the contents column is hidden; a change of width, which can move
+            // where the passage starts, places them again)
+            function noteMarks() {
+                document.querySelectorAll('.sep-hl-notemark').forEach(m => m.remove());
+                if (document.documentElement.classList.contains('sep-margin-on')) return;
+                shown.filter(s => (s.item.note || '').trim()).forEach(s => {
+                    let r = [...s.range.getClientRects()].find(q => q.width && q.height < 80);
+                    const start = s.range.startContainer;
+                    // (a highlight that starts with a formula on its own line: the corner of its band)
+                    const block = [...marked.keys()].find(el => marked.get(el) === 'block' && el.contains(start.nodeType === 1 ? start : start.parentElement));
+                    const q = block && symbols(block);
+                    if (q) r = { left: q.left - 8, top: q.top - 4, width: 1, height: 1 };
+                    const host = (start.nodeType === 1 ? start : start.parentElement).closest('p, li, blockquote, dd, td, h2, h3, h4, #preamble, #main-text');
+                    if (!r || !host) return;
+                    host.classList.add('sep-hl-markhost');
+                    const h = host.getBoundingClientRect();
+                    const m = document.createElement('span');
+                    m.className = 'sep-hl-notemark';
+                    m.setAttribute('data-sep-ui', '');
+                    m.setAttribute('aria-hidden', 'true');
+                    m.style.cssText = `--sw:${HL_COLORS[(s.item.color || 1) - 1][1]};left:${Math.round(r.left - h.left - host.clientLeft)}px;top:${Math.round(r.top - h.top - host.clientTop)}px${q ? ';margin:0' : ''}`;
+                    host.appendChild(m);
+                });
+            }
+            if (window.ResizeObserver) new ResizeObserver(() => { if (document.querySelector('.sep-hl-notemark')) noteMarks(); }).observe(document.getElementById('main-text') || document.body);
+
+            // ---- notes in the margin, when margin notes are chosen ----
+            const marginEls = new Map();
+            function marginNotes() {
+                const noted = shown.filter(s => (s.item.note || '').trim()), had = readerNotesOn;
+                readerNotesOn = noted.length > 0;
+                if (readerNotesOn && !document.getElementById('sep-margin') && hasNotesFlag === false) initMarginNotes();
+                const margin = document.getElementById('sep-margin');
+                if (readerNotesOn && !margin) { setTimeout(marginNotes, 800); return; }   // (SEP's notes arrive first)
+                const keep = new Set();
+                if (margin) noted.forEach(s => {
+                    keep.add(s.item.id);
+                    let el = marginEls.get(s.item.id);
+                    if (!el) {
+                        el = Object.assign(document.createElement('div'), { className: 'sep-mnote sep-mnote-reader' });
+                        el.setAttribute('data-sep-ui', '');
+                        el.addEventListener('click', () => { const cur = shown.find(x => x.item.id === el.dataset.id); if (cur) openCard(cur, false); });
+                        margin.appendChild(el);
+                        marginEls.set(s.item.id, el);
+                    }
+                    el.dataset.id = s.item.id;
+                    el.style.setProperty('--sw', HL_COLORS[(s.item.color || 1) - 1][1]);
+                    if (el.textContent !== s.item.note.trim()) el.textContent = s.item.note.trim();
+                    el._range = s.range;
+                });
+                marginEls.forEach((el, id) => { if (!keep.has(id)) { el.remove(); marginEls.delete(id); } });
+                marginExtras = () => [...marginEls.values()].map(el => ({ note: el, top: () => (el._range.getClientRects()[0] || el._range.getBoundingClientRect()).top }));
+                if (had !== readerNotesOn) updateRail();
+                scheduleMarginLayout();
+            }
+
+            // ---- placing the bar and the card: under the passage, centred on it; above it when its
+            // end is out of view; mid-window when it fills the window; held at the window's edge once
+            // it has scrolled away. Measured once on opening, so scrolling only moves them; next to
+            // the passage they're placed in the page itself, so they scroll with it exactly. ----
+            const swatches = (cur) => HL_COLORS.map(([name, c], i) => `<button type="button" class="sep-hl-swatch${cur === i + 1 ? ' on' : ''}" data-color="${i + 1}" style="--sw:${c}" aria-label="${name} (${i + 1})"></button>`).join('');
+            const bar = Object.assign(document.createElement('div'), { id: 'sep-hl-bar', innerHTML: swatches(0) });
+            const card = Object.assign(document.createElement('div'), { id: 'sep-hl-edit' });
+            [bar, card].forEach(el => { el.setAttribute('data-sep-ui', ''); document.body.appendChild(el); });
+            function measure(el, range) {
+                // (the lines, and for a formula on its own line its symbols: its number sits far to one side)
+                const boxes = [...range.getClientRects()].filter(r => r.width && r.height && r.height < 80);
+                mathIn(range).filter(isBlock).forEach(e => {
+                    const label = labelOf(e), lr = label && label.getBoundingClientRect(), q = symbols(e);
+                    if (lr) for (let i = boxes.length - 1; i >= 0; i--) if (boxes[i].left >= lr.left - 1 && boxes[i].right <= lr.right + 1 && boxes[i].top >= lr.top - 1 && boxes[i].bottom <= lr.bottom + 1) boxes.splice(i, 1);
+                    if (q) boxes.push(q);
+                });
+                if (!boxes.length) boxes.push(range.getBoundingClientRect());
+                const lft = Math.min(...boxes.map(b => b.left)), rgt = Math.max(...boxes.map(b => b.right));
+                return { w: el.offsetWidth, h: el.offsetHeight, cx: (lft + rgt) / 2,
+                    top: Math.min(...boxes.map(b => b.top)) + scrollY, bottom: Math.max(...boxes.map(b => b.bottom)) + scrollY };
+            }
+            function position(el, g) {
+                if (!g) return;
+                const vt = document.documentElement.classList.contains('sep-stuck') ? (document.getElementById('sep-sticky') || {}).offsetHeight || 0 : 0;
+                const vb = innerHeight, top = g.top - scrollY, bottom = g.bottom - scrollY, { w, h } = g;
+                const x = Math.max(8, Math.min(g.cx - w / 2, innerWidth - w - 8));
+                let y, inPage = false;
+                if (bottom < vt) y = vt + 8;
+                else if (top > vb) y = vb - 8 - h;
+                else if (bottom + 8 + h <= vb - 8) { y = g.bottom + 8; inPage = true; }
+                else if (top - 8 - h >= vt + 8) { y = g.top - 8 - h; inPage = true; }
+                else y = vt + (vb - vt - h) / 2;
+                el.style.position = inPage ? 'absolute' : 'fixed';
+                el.style.transform = `translate(${Math.round(inPage ? x + scrollX : x)}px, ${Math.round(y)}px)`;
+            }
+            const geo = new Map();
+            const place = (el, range) => { geo.set(el, measure(el, range)); position(el, geo.get(el)); };
+            let raf = 0;
+            window.addEventListener('scroll', () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; geo.forEach((g, el) => el.classList.contains('show') && position(el, g)); }); }, { passive: true });
+            window.addEventListener('resize', () => { if (pending) place(bar, pending.range); if (editing) place(card, editing.range); });
+
+            // ---- the bar over a selection ----
+            let pending = null;
+            const hideBar = () => { bar.classList.remove('show'); pending = null; };
+            function selectionInfo() {
+                const sel = getSelection();
+                if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
+                const r = sel.getRangeAt(0), inRoot = n => roots().some(root => root.contains(n));
+                if (!inRoot(r.startContainer) || !inRoot(r.endContainer)) return null;
+                const m = hlModel(roots());
+                let s = hlOffset(m, r.startContainer, r.startOffset), e = hlOffset(m, r.endContainer, r.endOffset, true);
+                if (s === null || e === null || e <= s) return null;
+                while (s < e && /\s/.test(m.text[s])) s++;
+                while (e > s && /\s/.test(m.text[e - 1])) e--;
+                // (whole words: a drag begun or ended partway through a word takes in all of it)
+                const wordy = c => /[\p{L}\p{N}]/u.test(c || '');
+                while (s > 0 && wordy(m.text[s - 1]) && wordy(m.text[s])) s--;
+                while (e < m.text.length && wordy(m.text[e - 1]) && wordy(m.text[e])) e++;
+                return e - s < 2 ? null : { m, s, e, range: hlRange(m, s, e) || r.cloneRange() };
+            }
+            const offerBar = () => setTimeout(() => {
+                const info = selectionInfo();
+                if (!info) return hideBar();
+                closeCard(); pending = info; bar.classList.add('show'); place(bar, info.range);
+            }, 0);
+            document.addEventListener('mouseup', e => { if (!(e.target.closest && e.target.closest('#sep-hl-bar, #sep-hl-edit, #sep-hl-list'))) offerBar(); });
+            document.addEventListener('keyup', e => { if (e.shiftKey && /^Arrow/.test(e.key)) offerBar(); });
+            bar.addEventListener('mousedown', e => e.preventDefault());           // (keeps the selection)
+            bar.addEventListener('click', e => { const sw = e.target.closest('[data-color]'); if (sw) create(+sw.dataset.color); });
+            function sectionOf(range) {
+                const n = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+                let last = '';
+                for (const h of document.querySelectorAll('#main-text h2, #main-text h3, #main-text h4')) {
+                    if (!(h.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING)) break;
+                    last = hlReadable(h.textContent);
+                }
+                return last;
+            }
+            function create(color) {
+                if (!pending) return;
+                const { m, s, e, range } = pending;
+                // (the same text again just changes the colour of the highlight already there)
+                const same = shown.find(x => hlOffset(m, x.range.startContainer, x.range.startOffset) === s && hlOffset(m, x.range.endContainer, x.range.endOffset, true) === e);
+                const ok = same ? hlMutate(same.home, d => { const it = d.items.find(x => x.id === same.item.id); if (it) Object.assign(it, { color, updated: Date.now() }); })
+                    : hlMutate(KEY, d => d.items.push({
+                        id: 'h' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), color, note: '',
+                        quote: { exact: m.text.slice(s, e), prefix: m.text.slice(Math.max(0, s - 64), s), suffix: m.text.slice(e, e + 64) },
+                        pos: { start: s, end: e }, section: sectionOf(range),
+                        edition: { code: pageEd || hlEdition() }, created: Date.now(), updated: Date.now()
+                    }));
+                if (!ok) return alert('The highlight couldn’t be saved: this browser’s storage for SEP is full or blocked.');
+                getSelection().removeAllRanges();
+                hideBar();
+                draw();
+            }
+
+            // ---- the card for one highlight: its colour and note ----
+            // Opening a highlight without a note (by clicking it, or in the list) opens the note for
+            // writing; one with a note is selected: shown deeper, its note in a grey box, and Delete
+            // removes it. Delete in an empty note does too (a fresh press, not a held one).
+            let editing = null, emptySince = 0;
+            function select(s) {
+                for (let i = 1; i <= 8; i++) CSS.highlights.delete(`sep-hl-sel-${i}`);
+                marked.forEach((k, el) => el.classList.remove('sep-hl-math-sel'));
+                if (!s) return;
+                const sel = new Highlight(...outsideMarks(s.range)); sel.priority = 1;
+                CSS.highlights.set(`sep-hl-sel-${s.item.color || 1}`, sel);
+                marked.forEach((k, el) => { if (s.range.intersectsNode(el)) el.classList.add('sep-hl-math-sel'); });
+            }
+            function openCard(s, write) {
+                editing = s;
+                card.innerHTML = `<div class="sep-hl-edit-row">${swatches(s.item.color || 1)}</div>
+                    <textarea placeholder="Add a note…" rows="2" aria-label="Note" writingsuggestions="false" autocomplete="off" data-gramm="false" data-enable-grammarly="false"></textarea>
+                    ${s.approx ? '<div class="sep-hl-hint">The text has changed slightly since you highlighted it.</div>' : ''}`;
+                const ta = card.querySelector('textarea');
+                ta.value = s.item.note || '';
+                emptySince = ta.value ? 0 : performance.now() - 1000;
+                // (a formula is focusable for SEP's maths menu; clicking one left its focus ring)
+                if (document.activeElement && document.activeElement.closest && document.activeElement.closest(MATH)) document.activeElement.blur();
+                select(s);
+                card.classList.add('show');
+                place(card, s.range);
+                if (write) ta.focus({ preventScroll: true });
+            }
+            function closeCard() { card.classList.remove('show'); editing = null; select(null); }
+            const update = (fn) => { const { item, home } = editing; hlMutate(home, d => { const it = d.items.find(x => x.id === item.id); if (it) { fn(it); it.updated = Date.now(); } }); fn(item); };
+            function remove() { const { item, home } = editing; hlMutate(home, d => { d.items = d.items.filter(x => x.id !== item.id); }); closeCard(); draw(); }
+            let noteTimer = 0;
+            card.addEventListener('input', e => {
+                if (!editing || e.target.tagName !== 'TEXTAREA') return;
+                const val = e.target.value;
+                clearTimeout(noteTimer);
+                noteTimer = setTimeout(() => { update(it => { it.note = val; }); renderList(); marginNotes(); noteMarks(); }, 300);
+            });
+            card.addEventListener('mousedown', e => { if (e.target.closest('.sep-hl-swatch')) e.preventDefault(); });  // (the cursor stays in the note)
+            card.addEventListener('click', e => {
+                const sw = e.target.closest('[data-color]');
+                if (!sw || !editing) return;
+                const id = editing.item.id;
+                update(it => { it.color = +sw.dataset.color; });
+                card.querySelectorAll('.sep-hl-swatch').forEach(b => b.classList.toggle('on', b === sw));
+                draw();
+                editing = shown.find(x => x.item.id === id) || editing;
+                select(editing);
+            });
+            card.addEventListener('keydown', e => {
+                if (e.target.tagName === 'TEXTAREA' && /^(Backspace|Delete)$/.test(e.key) && e.target.value === '' && !e.repeat && emptySince && performance.now() - emptySince > 350) { e.preventDefault(); remove(); }
+            });
+            card.addEventListener('keyup', e => { if (e.target.tagName === 'TEXTAREA') emptySince = e.target.value ? 0 : emptySince || performance.now(); });
+            document.addEventListener('keydown', e => {
+                if (bar.classList.contains('show') && /^[1-8]$/.test(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); e.stopPropagation(); return create(+e.key); }
+                // (Esc closes the card or bar only when it's what you're in: in the search field or
+                // another panel, Esc belongs to that)
+                if (e.key === 'Escape') {
+                    const a = document.activeElement, elsewhere = a && a !== document.body && !card.contains(a) && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
+                    if (!elsewhere) { hideBar(); if (editing) closeCard(); }
+                    return;
+                }
+                if (!editing || e.metaKey || e.ctrlKey || e.altKey) return;
+                const a = document.activeElement;
+                if (a && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) return;
+                // (on a selected highlight: Enter writes in its note, Delete removes it)
+                if (e.key === 'Enter') { e.preventDefault(); const ta = card.querySelector('textarea'); ta.focus({ preventScroll: true }); ta.setSelectionRange(ta.value.length, ta.value.length); }
+                else if (/^(Backspace|Delete)$/.test(e.key)) { e.preventDefault(); remove(); }
+            }, true);
+            // (copying with a highlight open, nothing else selected and no note being written: the passage)
+            document.addEventListener('copy', e => {
+                if (!editing) return;
+                const ta = card.querySelector('textarea'), inNote = document.activeElement === ta, sel = getSelection();
+                if (inNote ? ta.value || ta.selectionStart !== ta.selectionEnd : sel && !sel.isCollapsed) return;
+                e.preventDefault(); e.clipboardData.setData('text/plain', hlReadable(editing.item.quote.exact));
+            });
+            // (moving to anything else, as when "/" opens the search, closes the card)
+            document.addEventListener('focusin', e => { if (editing && !card.contains(e.target) && !(e.target.closest && e.target.closest('.sep-mnote-reader'))) closeCard(); });
+            document.addEventListener('mousedown', e => {
+                const t = e.target.closest ? e.target : null;
+                if (!(t && t.closest('#sep-hl-bar'))) bar.classList.remove('show');
+                if (editing && !(t && t.closest('#sep-hl-edit, .sep-mnote-reader'))) closeCard();
+                if (list.classList.contains('open') && !(t && t.closest('#sep-hl-list, [data-act="highlights"]'))) toggleList(false);
+            }, true);
+            document.addEventListener('click', e => {
+                if (!e.target.closest || e.target.closest('#sep-hl-edit, #sep-hl-bar, #sep-hl-list, .sep-mnote-reader, a, button, input, textarea')) return;
+                if (!getSelection().isCollapsed) return;
+                // (a click anywhere in a highlighted line counts, including the space between lines,
+                // which is wide with Better SEP's line spacing)
+                const lead = r => { const lh = parseFloat(getComputedStyle(document.getElementById('aueditable') || document.body).lineHeight) || r.height; return Math.max(0, (lh - r.height) / 2) + 1; };
+                const hit = shown.find(s => [...s.range.getClientRects()].some(r => { const p = lead(r); return e.clientX >= r.left - 2 && e.clientX <= r.right + 2 && e.clientY >= r.top - p && e.clientY <= r.bottom + p; }))
+                    || shown.find(s => [...marked.keys()].some(el => s.range.intersectsNode(el) && el.contains(e.target)));
+                if (hit) openCard(hit, !(hit.item.note || '').trim());
+            });
+
+            // ---- the entry's highlights, listed (by section, with a colour filter) ----
+            const list = Object.assign(document.createElement('div'), { id: 'sep-hl-list' });
+            list.setAttribute('data-sep-ui', ''); list.setAttribute('role', 'dialog'); list.setAttribute('aria-label', 'Highlights');
+            document.body.appendChild(list);
+            let filter = 0, rows = [];
+            function renderList() {
+                if (!list.classList.contains('open')) return;
+                // (in reading order; any no longer found in the entry come last, under a heading of their own)
+                const all = shown.map(s => ({ ...s, placed: true })).sort((a, b) => a.range.compareBoundaryPoints(Range.START_TO_START, b.range))
+                    .concat(unplaced.map(u => ({ ...u, placed: false })).sort((a, b) => ((a.item.pos || {}).start || 0) - ((b.item.pos || {}).start || 0)));
+                const used = [...new Set(all.map(s => s.item.color || 1))].sort();
+                if (!used.includes(filter)) filter = 0;
+                rows = all.filter(s => !filter || (s.item.color || 1) === filter);
+                let section = null;
+                list.innerHTML = `<div class="sep-panel-head sep-hl-list-head"><strong>Highlights <span class="sep-hl-count">${all.length}</span></strong>` +
+                    (used.length > 1 ? `<span class="sep-hl-filters">${used.map(c => `<button type="button" class="sep-hl-filter${filter === c ? ' on' : ''}" data-filter="${c}" style="--sw:${HL_COLORS[c - 1][1]}" aria-label="Only ${HL_COLORS[c - 1][0].toLowerCase()}" aria-pressed="${filter === c}"></button>`).join('')}</span>` : '') +
+                    `<button type="button" class="sep-hl-icon" data-act="copy" aria-label="Copy highlights" title="Copy highlights">${ICONS.copy}</button></div>` +
+                    rows.map((s, i) => {
+                        const sec = s.placed ? hlReadable(s.item.section) || 'Opening' : 'Not found in this version', code = (s.item.edition || {}).code;
+                        const head = sec !== section ? `<div class="sep-hl-section">${escapeHtml(sec)}</div>` : '';
+                        section = sec;
+                        const status = s.placed ? (s.approx ? 'Text changed slightly' : '')
+                            : `${code ? `<a href="${location.origin}/archives/${code}/entries/${slug}/#:~:text=${encodeURIComponent(hlReadable(s.item.quote.exact).slice(0, 300))}" target="_blank" rel="noopener">Open in the ${hlEditionName(code)} edition ↗</a>` : ''}`;
+                        return head + `<div class="sep-hl-item${s.placed ? '' : ' gone'}" data-i="${i}" style="--sw:${HL_COLORS[(s.item.color || 1) - 1][1]}"><div class="sep-hl-quote">${escapeHtml(hlReadable(s.item.quote.exact))}</div>` +
+                            (s.item.note ? `<div class="sep-hl-note">${escapeHtml(s.item.note)}</div>` : '') + (status ? `<span class="sep-hl-status">${status}</span>` : '') + '</div>';
+                    }).join('');
+            }
+            // Copied as an outline that reads as plain text and pastes cleanly into Markdown notes.
+            function copyAll(btn) {
+                const names = extractAuthors().map(x => hlReadable(x.name)).filter(Boolean);
+                const lines = [`# ${hlReadable((document.querySelector('#aueditable h1') || {}).textContent || document.title)}`,
+                    [names.length < 3 ? names.join(' and ') : names.slice(0, -1).join(', ') + ', and ' + names[names.length - 1], 'Stanford Encyclopedia of Philosophy'].filter(Boolean).join(', '),
+                    location.origin + location.pathname.replace(/index\.html?$/, '')];
+                let section = null;
+                rows.forEach(s => {
+                    const sec = hlReadable(s.item.section) || 'Opening';
+                    if (sec !== section) lines.push('', `## ${sec}`), section = sec;
+                    lines.push('', `> ${hlReadable(s.item.quote.exact)}`);
+                    if ((s.item.note || '').trim()) lines.push('', ...s.item.note.trim().split('\n'));
+                });
+                navigator.clipboard && navigator.clipboard.writeText(lines.join('\n') + '\n').then(() => { btn.innerHTML = ICONS.check; setTimeout(() => { btn.innerHTML = ICONS.copy; }, 1400); });
+            }
+            list.addEventListener('click', e => {
+                if (e.target.closest('a')) return;
+                const f = e.target.closest('[data-filter]');
+                if (f) { filter = filter === +f.dataset.filter ? 0 : +f.dataset.filter; return renderList(); }
+                if (e.target.closest('[data-act="copy"]')) return copyAll(e.target.closest('[data-act="copy"]'));
+                const row = e.target.closest('.sep-hl-item'), s = row && rows[+row.dataset.i];
+                if (!s || !s.placed) return;
+                toggleList(false);
+                scrollTo({ top: s.range.getBoundingClientRect().top + scrollY - innerHeight / 3, behavior: 'smooth' });
+                openCard(s, !(s.item.note || '').trim());          // (an empty note is ready to write in)
+            });
+            function toggleList(open, btn) {
+                list.classList.toggle('open', open);
+                document.querySelectorAll('[data-act="highlights"]').forEach(b => b.setAttribute('aria-expanded', String(open)));
+                if (!open) return;
+                renderList();
+                const b = (btn || document.querySelector('[data-act="highlights"]:not([hidden])')).getBoundingClientRect(), w = list.offsetWidth || 360;
+                Object.assign(list.style, { top: b.bottom + 8 + 'px', left: Math.max(12, Math.min(b.right - w, innerWidth - w - 12)) + 'px' });
+            }
+            window.sepToggleHighlights = btn => toggleList(!list.classList.contains('open'), btn);
+
+            draw();
+        }
         function loadCite() {
             if (citeInfo || citeLoading) return citeLoading;
             const m = location.pathname.match(/\/entries\/([^/]+)/i);
@@ -5141,10 +5811,13 @@
                     ...(entryMode ? [
                         ['Show or hide contents', ['[']],
                         ['Cite this entry', ['C']],
-                        ['Smaller / larger text', ['−', '=']]
+                        ['Smaller / larger text', ['−', '=']],
+                        ...(hlSupported ? [
+                            ['Highlight selected text', ['1–8']]
+                        ] : [])
                     ] : []),
                     ['Close', ['Esc']],
-                    ['These shortcuts', ['?']]
+                    ['Show keyboard shortcuts', ['?']]
                 ];
             return rows.map(([what, keys]) => `<div class="sep-keys-row"><span>${escapeHtml(what)}</span><span>${keys.map(k => `<kbd>${escapeHtml(k)}</kbd>`).join('')}</span></div>`).join('');
         }
@@ -5759,7 +6432,7 @@
                     const t = h && (document.getElementById(h) || document.getElementsByName(h)[0]);
                     if (t && !t.matches('h1, h2, h3, h4, #bibliography') && t.closest('#bibliography li, #bibliography p, #bibliography dd')) a.classList.add('sep-biblink');
                 });
-                linkCitations(['#main-text', '#preamble']).then(() => { scheduleMarginLayout(); resolve(); });
+                linkCitations(['#main-text', '#preamble']).then(() => { scheduleMarginLayout(); resolve(); try { initHighlights(); } catch (e) { console.warn('Better SEP highlights:', e); } });
             })));
             notesPromise.then(hasNotes => {
                 hasNotesFlag = hasNotes;
