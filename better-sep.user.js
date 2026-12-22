@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Better SEP
 // @namespace    http://tampermonkey.net/
-// @version      3.5.2
+// @version      3.5.2.1
 // @description  Better UI for Stanford Encyclopedia of Philosophy
 // @author       Ludwig Wittgenstein
 // @match        https://plato.stanford.edu/*
@@ -5555,8 +5555,13 @@
                 document.querySelectorAll('[data-act="highlights"]').forEach(b => b.setAttribute('aria-expanded', String(open)));
                 if (!open) return;
                 renderList();
-                const b = (btn || document.querySelector('[data-act="highlights"]:not([hidden])')).getBoundingClientRect(), w = list.offsetWidth || 360;
-                Object.assign(list.style, { top: b.bottom + 8 + 'px', left: Math.max(12, Math.min(b.right - w, innerWidth - w - 12)) + 'px' });
+                // (under the button that's on screen: scrolled down, that's the one in the bar that
+                // stays at the top, not the one in the page's header, which has scrolled away)
+                const visible = [...document.querySelectorAll('[data-act="highlights"]:not([hidden])')].find(x => { const r = x.getBoundingClientRect(); return r.width && r.bottom > 0 && r.top < innerHeight; });
+                const anchor = btn && btn.getBoundingClientRect().bottom > 0 ? btn : visible;
+                const b = anchor ? anchor.getBoundingClientRect() : { bottom: 56, right: innerWidth - 12 }, w = list.offsetWidth || 360;
+                const top = Math.max(8, b.bottom + 8);
+                Object.assign(list.style, { top: top + 'px', left: Math.max(12, Math.min(b.right - w, innerWidth - w - 12)) + 'px', maxHeight: (innerHeight - top - 12) + 'px' });
             }
             window.sepToggleHighlights = btn => toggleList(!list.classList.contains('open'), btn);
 

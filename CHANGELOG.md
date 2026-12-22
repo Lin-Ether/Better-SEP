@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.5.2.1
+
+- **Highlights list:** opened after scrolling down, it no longer runs off the top of the window
+
 ## 3.5.2
 
 - **Highlights:** run evenly through formulas that are still loading (as in Social Choice Theory) and through plain subscripts; the page catches up once slow formulas finish
