@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Better SEP
 // @namespace    http://tampermonkey.net/
-// @version      3.5.2.1
+// @version      3.5.2.2
 // @description  Better UI for Stanford Encyclopedia of Philosophy
 // @author       Ludwig Wittgenstein
 // @match        https://plato.stanford.edu/*
@@ -5194,7 +5194,9 @@
                 const box = el.getBoundingClientRect(), before = neighbour(el, -1), after = neighbour(el, 1);
                 const ref = [before.rect, after.rect].find(q => q && q.bottom > box.top && q.top < box.bottom);
                 setVars(el, { '--pl': before.space ? '0.14em' : '0px', '--pr': after.space ? '0.14em' : '0px' });
-                if (ref) setVars(el, { '--bt': Math.round(ref.top - box.top) + 'px', '--bh': Math.round(ref.height) + 'px' });
+                // (in em rather than pixels, so the band keeps its place in print, where the text is smaller)
+                const fs = parseFloat(getComputedStyle(el).fontSize) || 16, em = v => (v / fs).toFixed(3) + 'em';
+                if (ref) setVars(el, { '--bt': em(ref.top - box.top), '--bh': em(ref.height) });
             }
             function symbols(el) {
                 const label = labelOf(el);
@@ -5203,7 +5205,10 @@
             }
             function bandBlock(el) {
                 const box = el.getBoundingClientRect(), q = symbols(el);
-                if (q) setVars(el, { '--bl': Math.round(q.left - box.left - 8) + 'px', '--bw': Math.round(q.right - q.left + 16) + 'px', '--bt': Math.round(q.top - box.top - 4) + 'px', '--bh': Math.round(q.bottom - q.top + 8) + 'px' });
+                // (measured in em and from the middle of the line, since the formula is centred: so in
+                // print, in a narrower column and smaller type, the band is still over the formula)
+                const fs = parseFloat(getComputedStyle(el).fontSize) || 16, em = v => (v / fs).toFixed(3) + 'em';
+                if (q) setVars(el, { '--bl': `calc(50% + ${em(q.left - 8 - (box.left + box.width / 2))})`, '--bw': em(q.right - q.left + 16), '--bt': em(q.top - box.top - 4), '--bh': em(q.bottom - q.top + 8) });
             }
             // the formulas and marks a range touches
             function mathIn(range) {
@@ -5492,7 +5497,10 @@
                 // (a click anywhere in a highlighted line counts, including the space between lines,
                 // which is wide with Better SEP's line spacing)
                 const lead = r => { const lh = parseFloat(getComputedStyle(document.getElementById('aueditable') || document.body).lineHeight) || r.height; return Math.max(0, (lh - r.height) / 2) + 1; };
-                const hit = shown.find(s => [...s.range.getClientRects()].some(r => { const p = lead(r); return e.clientX >= r.left - 2 && e.clientX <= r.right + 2 && e.clientY >= r.top - p && e.clientY <= r.bottom + p; }))
+                // (where highlights overlap, the smallest one under the click is the one meant: a word
+                // marked inside a longer highlighted passage opens the word's)
+                const under = shown.filter(s => [...s.range.getClientRects()].some(r => { const p = lead(r); return e.clientX >= r.left - 2 && e.clientX <= r.right + 2 && e.clientY >= r.top - p && e.clientY <= r.bottom + p; }));
+                const hit = under.sort((a, b) => a.item.quote.exact.length - b.item.quote.exact.length)[0]
                     || shown.find(s => [...marked.keys()].some(el => s.range.intersectsNode(el) && el.contains(e.target)));
                 if (hit) openCard(hit, !(hit.item.note || '').trim());
             });
@@ -6012,7 +6020,8 @@
                 return;
             }
             if (e.ctrlKey || e.metaKey || e.altKey) return;
-            switch (e.key) {
+            // (letters work in either case, so Caps Lock doesn't switch the shortcuts off)
+            switch (e.key.length === 1 ? e.key.toLowerCase() : e.key) {
                 case 'd': toggleDark(); break;
                 case 't': goTop(); break;
                 case 'c': if (entryMode) toggleCite(); break;

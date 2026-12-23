@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.5.2.2
+
+- **Print:** highlighted formulas keep their highlight in place when printed
+- **Shortcuts:** letter shortcuts, H included, also work with Caps Lock on
+- **Highlights:** where highlights overlap, clicking opens the smaller one, such as a word marked inside a longer passage
+
 ## 3.5.2.1
 
 - **Highlights list:** opened after scrolling down, it no longer runs off the top of the window
